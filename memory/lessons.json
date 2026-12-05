@@ -1,0 +1,51 @@
+[
+  {
+    "set": {
+      "max_speed": 0.7
+    },
+    "why": "The 0.4 m/s cap prevented the fall but timed out, so an intermediate cap may preserve enough stability under the sideways push while allowing Spot to cover 1 m in 5 s.",
+    "by": "openai",
+    "source_case": "case_004",
+    "id": "L001",
+    "verified": {
+      "passed": 3,
+      "total": 4,
+      "broke": [],
+      "target_result": "pass"
+    }
+  },
+  {
+    "set": {
+      "adapt_gain": 1.2
+    },
+    "when": {
+      "signal": "side_speed",
+      "above": 0.6
+    },
+    "by": "sensing-search",
+    "why": "A sideways push shows as sideways body speed within 0.04 s; raising the policy's output gain while it lasts kept the robot up at 800 N in 6 of 6 dreamed variations.",
+    "id": "L002",
+    "source_case": "case_002",
+    "verified": {
+      "passed": 4,
+      "total": 4,
+      "broke": [],
+      "target_result": "pass"
+    }
+  },
+  {
+    "set": {
+      "max_speed": 1.0
+    },
+    "by": "sensing-search",
+    "why": "With the in-run rule the 0.7 m/s cap is no longer needed for the 800 N push.",
+    "id": "L003",
+    "source_case": "case_002",
+    "verified": {
+      "passed": 4,
+      "total": 4,
+      "broke": [],
+      "target_result": "pass"
+    }
+  }
+]

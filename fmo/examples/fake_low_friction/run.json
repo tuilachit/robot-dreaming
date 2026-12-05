@@ -1,0 +1,22 @@
+{
+  "scenario_run_id": "fake_example_short_slip",
+  "scenario": "walk_smoke",
+  "backend": "fake",
+  "params": {
+    "friction": 0.1,
+    "duration_s": 1.0,
+    "speed_mps": 1.0,
+    "turn_rate": 0.0
+  },
+  "outcome": "failed",
+  "results": {
+    "result": "fall",
+    "distance_x_m": 0.7,
+    "checks": [
+      {
+        "criterion": "policy initialised and stepped",
+        "passed": true
+      }
+    ]
+  }
+}

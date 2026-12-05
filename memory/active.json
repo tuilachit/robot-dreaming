@@ -1,9 +1,23 @@
 {
-  "version": 0,
+  "version": 2,
   "settings": {
     "max_speed": 1.0,
     "turn_speed_cap": 1.0
   },
-  "rules": [],
+  "rules": [
+    {
+      "id": "RL002",
+      "when": {
+        "signal": "side_speed",
+        "above": 0.6
+      },
+      "set": {
+        "adapt_gain": 1.2
+      },
+      "from_lessons": [
+        "L002"
+      ]
+    }
+  ],
   "head": null
 }

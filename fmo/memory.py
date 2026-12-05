@@ -16,16 +16,44 @@ MEMORY_DIR = Path("memory")
 KNOBS = {
     "max_speed": (0.1, 2.0),
     "turn_speed_cap": (0.1, 2.0),
+    "adapt_stance": (-0.4, 0.4),
+    "adapt_hip": (-0.4, 0.4),
+    "adapt_knee": (-0.5, 0.5),
+    "adapt_gain": (0.5, 1.5),
 }
 
 DEFAULT_SETTINGS = {
     "max_speed": 1.0,
     "turn_speed_cap": 1.0,
+    "adapt_stance": 0.0,
+    "adapt_hip": 0.0,
+    "adapt_knee": 0.0,
+    "adapt_gain": 1.0,
+}
+
+# The output adapter: four numbers that edit only the LAST layer of the walking
+# policy (its bias and gain). Every earlier layer stays frozen.
+ADAPTER_KNOBS = ("adapt_stance", "adapt_hip", "adapt_knee", "adapt_gain")
+
+KNOB_HELP = {
+    "max_speed": "forward speed command, m/s",
+    "turn_speed_cap": "cap on the turn rate command, rad/s",
+    "adapt_stance": "output-layer bias on hip abduction, rad; positive spreads the feet wider apart",
+    "adapt_hip": "output-layer bias on hip pitch, rad",
+    "adapt_knee": "output-layer bias on the knees, rad",
+    "adapt_gain": "gain on the walking policy's output layer; 1.0 leaves it unchanged",
 }
 
 # Conditions a rule may test. `friction` and `push_n` are in the run log.
 # `speed_mps` and `turn_rate` are derived from it in the training-data table.
-SIGNALS = ("friction", "push_n", "speed_mps", "turn_rate")
+# Signals the robot measures on itself while it walks. A rule on one of these reacts DURING a run.
+SENSED = ("side_speed", "tilt", "tilt_rate")
+SENSED_HELP = {
+    "side_speed": "sideways speed of the body, m/s (absolute value)",
+    "tilt": "how far the body leans from upright: 0 is upright, 1 is on its side",
+    "tilt_rate": "how fast the body is tipping, rad/s",
+}
+SIGNALS = ("friction", "push_n", "speed_mps", "turn_rate", *SENSED)
 
 
 def _read(path, default):
@@ -88,11 +116,30 @@ def rule_applies(rule, signals):
 
 def effective_settings(memory, signals):
     """Settings for this moment: the base settings, overridden by each rule that applies."""
-    settings = dict(memory["settings"])
+    settings = {**DEFAULT_SETTINGS, **memory["settings"]}
     for rule in memory.get("rules", []):
         if rule_applies(rule, signals):
             settings.update(rule["set"])
     return settings
+
+
+def reflexes(memory):
+    """The rules that test a sensed signal. The simulation applies these during the run."""
+    return [rule for rule in memory.get("rules", []) if rule["when"]["signal"] in SENSED]
+
+
+def encode_reflexes(memory):
+    """Sensed rules as one string for the scenario's `reflex` parameter.
+
+    Format: `signal>threshold:setting=value;setting=value|signal<threshold:...`.
+    It has no commas, because a comma in a scenario parameter means "run a grid".
+    """
+    parts = []
+    for rule in reflexes(memory):
+        when = rule["when"]
+        test = f"{when['signal']}<{when['below']:g}" if "below" in when else f"{when['signal']}>{when['above']:g}"
+        parts.append(test + ":" + ";".join(f"{name}={value:g}" for name, value in sorted(rule["set"].items())))
+    return "|".join(parts)
 
 
 def case_signals(case):
@@ -102,14 +149,28 @@ def case_signals(case):
 
 
 def settings_for_case(memory, case):
-    """Settings to run a case with, with rules resolved BEFORE the run.
+    """Settings a run starts with.
 
-    STAND-IN FOR SENSING: the simulation has no command layer yet, so a rule
-    cannot react during a run. Until it can, rules are matched against the
-    conditions the case is known to set up. Replace this with
-    `effective_settings` on live sensed values once the command layer exists.
+    Rules on a sensed signal (`SENSED`) are not resolved here: they go to the
+    simulation, which applies them during the run when the robot senses the
+    condition (see `encode_reflexes`). Rules on a condition the robot cannot
+    sense (`friction`, `push_n`) are still matched before the run against what
+    the case is known to set up. That part is a stand-in for sensing.
     """
-    return effective_settings(memory, case_signals(case))
+    signals = case_signals(case)
+    settings = effective_settings(memory, signals)
+    if memory.get("head"):
+        from fmo.head import safe_speed  # The learned layer can only lower the speed.
+
+        settings["max_speed"] = safe_speed(memory["head"], signals, cap=settings["max_speed"])
+    return settings
+
+
+def with_head(memory, head):
+    """A copy of memory with the learned layer's weights attached. Nothing is published."""
+    candidate = copy.deepcopy(memory)
+    candidate["head"] = head
+    return candidate
 
 
 def with_lesson(memory, lesson):

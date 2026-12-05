@@ -1,0 +1,15 @@
+[
+  {
+    "id": "RL002",
+    "when": {
+      "signal": "side_speed",
+      "above": 0.6
+    },
+    "set": {
+      "adapt_gain": 1.2
+    },
+    "from_lessons": [
+      "L002"
+    ]
+  }
+]

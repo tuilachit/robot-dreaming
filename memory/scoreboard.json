@@ -1,0 +1,25 @@
+[
+  {
+    "version": 1,
+    "event": "lesson L001 for case_004",
+    "results": {
+      "case_001": "pass",
+      "case_002": "fall",
+      "case_003": "pass",
+      "case_004": "pass"
+    },
+    "time_to_fix_s": 695.6792612920981,
+    "rejected": 1
+  },
+  {
+    "version": 2,
+    "event": "lessons L002, L003 for case_002",
+    "results": {
+      "case_001": "pass",
+      "case_002": "pass",
+      "case_003": "pass",
+      "case_004": "pass"
+    },
+    "time_to_fix_s": 376.0805573750986
+  }
+]

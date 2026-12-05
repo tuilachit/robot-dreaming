@@ -37,6 +37,7 @@ and an example conversion prompt.
 | Goal | Start with |
 | --- | --- |
 | Run a simulation without hardware | [Starter setup](docs/onboarding.md#run-the-hackathon-starter) and `sim/smoke.py` |
+| Make Spot walk (and fall) in simulation | [Walking smoke test](docs/walk-smoke.md) and `sim/walk.py` |
 | Control a simulated SO-101 from a physical leader | [Optional SO-101 guide](docs/so101.md) |
 | Collect demonstrations or explore training | [Data and training](docs/data-and-training.md) |
 | Find simulator and robot APIs | [External documentation](docs/resources.md#external-documentation) |

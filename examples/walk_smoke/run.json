@@ -1,0 +1,45 @@
+{
+  "scenario_run_id": "3dcdf2ad82184f95b1a697b70e00fa91",
+  "scenario": "walk_smoke",
+  "source_path": "sim/walk.py",
+  "revision_id": "rev-417b57e82d0657ad30805c662469916c571e1919dfe7374f044c1f5d44a0922d",
+  "sdk_version": "0.6.21",
+  "region": "uk",
+  "params": {
+    "friction": 1.0,
+    "speed_mps": 1.0,
+    "turn_rate": 0.0,
+    "duration_s": 5.0
+  },
+  "outcome": "passed",
+  "results": {
+    "checks": [
+      {
+        "detail": "",
+        "passed": true,
+        "criterion": "policy initialised and stepped"
+      },
+      {
+        "detail": "",
+        "passed": true,
+        "criterion": "did not fall"
+      },
+      {
+        "detail": "",
+        "passed": true,
+        "criterion": "moved in the commanded direction"
+      }
+    ],
+    "result": "pass",
+    "min_up_z": 0.999854523856175,
+    "fell_at_s": -1.0,
+    "sim_time_s": 5.996000284794718,
+    "distance_x_m": 4.71039933668822,
+    "distance_y_m": 0.17330574751629757,
+    "physics_device": "cpu",
+    "physics_engine": "physx",
+    "min_base_height_m": 0.480823814868927
+  },
+  "started_at": 1796433510727049,
+  "completed_at": 1796433805137478
+}

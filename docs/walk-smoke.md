@@ -81,6 +81,29 @@ friction 1.0; Spot's body is 16.7 kg):
 The fall threshold lies between 300 N and 800 N. The 800 N fall reproduced
 exactly across separate runs (fell at 3.976 s each time).
 
+### Make the floor slippery
+
+`friction` sets the ground's friction. The scenario makes every physics
+material combine friction by minimum, so the contact can never grip more than
+the ground allows. (PhysX averages by default, which made Spot walk normally
+even at `friction=0.05`.) The `friction_materials` result lists each material
+and its static friction.
+
+```bash
+uv run antioch scenario run walk_smoke --no-stream --set friction=0.05,0.1,0.3 --set speed_mps=2.0 --set duration_s=6
+```
+
+Measured on Antioch (2 m/s for 6 s, no push):
+
+| Friction | Result | Forward distance | Lowest `up_z` | Fell at |
+|---|---|---|---|---|
+| 0.3 | pass | 11.0 m | 0.999 | – |
+| 0.1 | fall | -0.2 m | -1.0 (upside down) | 2.52 s |
+| 0.05 | fall | 0.2 m | -0.08 | 3.00 s |
+
+The slip threshold lies between 0.1 and 0.3. Runs from before this change
+ignore most of the friction setting.
+
 ## See it
 
 ### Live, in the Antioch Console

@@ -94,5 +94,158 @@
         "case_001 after (fall)": "5a22f35df6074525b668d66b15bba30b"
       }
     }
+  },
+  {
+    "set": {
+      "adapt_gain": 1.35
+    },
+    "when": {
+      "signal": "side_speed",
+      "above": 0.6
+    },
+    "replaces": {
+      "rule": "RL002",
+      "set": {
+        "adapt_gain": 1.2
+      }
+    },
+    "by": "claude (measured sweep)",
+    "why": "The 1000 N side push (case_002) passed under gain 1.2 with almost no room: the body dipped to 0.308 m, 6 cm above the 0.25 m fall line, and a reflex 20 ms later made it fall (run 91b2ac8d). With gain 1.35 on the same trigger the body stays at 0.474 m on that push (run 4adc0ca7), and the 800 N side pushes from the left and the right still pass at 0.481 m (runs 3850deef, 4042f414). The 1000 N push was also run from both sides at 2.9, 3.0 and 3.1 s: every run is listed under measured, with its result.",
+    "id": "L006",
+    "source_case": "case_002",
+    "measured": [
+      {
+        "case": "case_004",
+        "reflex": "side_speed>0.6:adapt_gain=1.35",
+        "result": "pass",
+        "run": "3850deefa98e4f4d81726459681b948f",
+        "distance_x_m": 4.564,
+        "min_base_height_m": 0.481,
+        "min_up_z": 0.99,
+        "reflex_first_fired_s": 3.04,
+        "fell_at_s": -1.0,
+        "peak_side_speed": 4.752,
+        "secs": 44
+      },
+      {
+        "case": "case_004~push_dir_deg=-90",
+        "reflex": "side_speed>0.6:adapt_gain=1.35",
+        "result": "pass",
+        "run": "4042f414b5d343faa0aee91809afd774",
+        "distance_x_m": 3.778,
+        "min_base_height_m": 0.481,
+        "min_up_z": 0.984,
+        "reflex_first_fired_s": 3.02,
+        "fell_at_s": -1.0,
+        "peak_side_speed": 5.045,
+        "secs": 52
+      },
+      {
+        "case": "case_002",
+        "reflex": "side_speed>0.6:adapt_gain=1.35",
+        "result": "pass",
+        "run": "4adc0ca7a51a4f3ea8172bfba7e99d93",
+        "distance_x_m": 3.672,
+        "min_base_height_m": 0.474,
+        "min_up_z": 0.975,
+        "reflex_first_fired_s": 3.02,
+        "fell_at_s": -1.0,
+        "peak_side_speed": 6.206,
+        "secs": 46
+      },
+      {
+        "case": "case_002~push_dir_deg=-90",
+        "reflex": "side_speed>0.6:adapt_gain=1.35",
+        "result": "pass",
+        "run": "1fb2a1a3f714456ba43989632e2c112e",
+        "distance_x_m": 1.513,
+        "min_base_height_m": 0.472,
+        "min_up_z": 0.959,
+        "reflex_first_fired_s": 3.02,
+        "fell_at_s": -1.0,
+        "peak_side_speed": 6.329,
+        "secs": 48
+      },
+      {
+        "case": "case_002~push_at_s=2.9",
+        "reflex": "side_speed>0.6:adapt_gain=1.35",
+        "result": "pass",
+        "run": "0259f717dda849ebbebc44c9e626a327",
+        "distance_x_m": 2.463,
+        "min_base_height_m": 0.397,
+        "min_up_z": 0.953,
+        "reflex_first_fired_s": 2.94,
+        "fell_at_s": -1.0,
+        "peak_side_speed": 5.905,
+        "secs": 50
+      },
+      {
+        "case": "case_002~push_at_s=3.1",
+        "reflex": "side_speed>0.6:adapt_gain=1.35",
+        "result": "pass",
+        "run": "e3536d4d02354011bf03eb71d9383572",
+        "distance_x_m": 3.492,
+        "min_base_height_m": 0.469,
+        "min_up_z": 0.975,
+        "reflex_first_fired_s": 3.12,
+        "fell_at_s": -1.0,
+        "peak_side_speed": 6.239,
+        "secs": 49
+      },
+      {
+        "case": "case_002~push_dir_deg=-90~push_at_s=2.9",
+        "reflex": "side_speed>0.6:adapt_gain=1.35",
+        "result": "pass",
+        "run": "bbcf573e390846d893c18266c79fe1ac",
+        "distance_x_m": 1.212,
+        "min_base_height_m": 0.366,
+        "min_up_z": 0.906,
+        "reflex_first_fired_s": 2.92,
+        "fell_at_s": -1.0,
+        "peak_side_speed": 6.214,
+        "secs": 53
+      },
+      {
+        "case": "case_002~push_dir_deg=-90~push_at_s=3.1",
+        "reflex": "side_speed>0.6:adapt_gain=1.35",
+        "result": "fall",
+        "run": "655875620deb449ca81abce924587517",
+        "distance_x_m": 1.188,
+        "min_base_height_m": 0.192,
+        "min_up_z": -0.789,
+        "reflex_first_fired_s": 3.12,
+        "fell_at_s": 3.84,
+        "peak_side_speed": 6.169,
+        "secs": 58
+      },
+      {
+        "case": "case_005",
+        "reflex": "side_speed>0.6:adapt_gain=1.2",
+        "result": "pass",
+        "run": "7b2ed435b3e74fd394ec1751bc83998c",
+        "distance_x_m": 7.452,
+        "min_base_height_m": 0.468,
+        "min_up_z": 0.985,
+        "reflex_first_fired_s": 3.04,
+        "fell_at_s": -1.0,
+        "peak_side_speed": 4.934,
+        "secs": 61
+      }
+    ],
+    "verified": {
+      "passed": 4,
+      "total": 6,
+      "broke": [],
+      "worsened": [],
+      "target_result": "pass",
+      "gate_runs": {
+        "case_001": "618f44b66ddd47f78e4b2000aaa7a129",
+        "case_002": "4adc0ca7a51a4f3ea8172bfba7e99d93",
+        "case_003": "ac9768b5e80847d7b54b8ffcd09f037a",
+        "case_004": "3850deefa98e4f4d81726459681b948f",
+        "case_005": "4a3249e2725b4caa9d4c6782f88240f4",
+        "case_007": "321584e0034a4dffa10825f4f82f09fa"
+      }
+    }
   }
 ]

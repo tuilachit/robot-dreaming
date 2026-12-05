@@ -89,5 +89,31 @@
       "case_006": "pass"
     },
     "time_to_fix_s": 363.8591245909847
+  },
+  {
+    "version": 2,
+    "event": "case_005 added to the saved cases: v2 result measured as the baseline for the gate; the other results are unchanged from the previous v2 row (no new runs)",
+    "results": {
+      "case_001": "timeout",
+      "case_002": "pass",
+      "case_003": "pass",
+      "case_004": "pass",
+      "case_005": "pass",
+      "case_007": "timeout"
+    }
+  },
+  {
+    "version": 5,
+    "event": "lesson L006 for case_002: RL002 gain 1.2 -> 1.35 (same trigger, side_speed above 0.6). Gate run on brain/behaviour before the merge with main (E000152); main's strip case_006 was run after the merge (E000154, run 4b2204e1) and passes",
+    "results": {
+      "case_001": "timeout",
+      "case_002": "pass",
+      "case_003": "pass",
+      "case_004": "pass",
+      "case_005": "pass",
+      "case_006": "pass",
+      "case_007": "timeout"
+    },
+    "time_to_fix_s": 267.7566245419439
   }
 ]

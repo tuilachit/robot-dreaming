@@ -27,6 +27,25 @@ Lives in `cases/case_NNN.json`.
 - `failure.kind`: `fall` or `timeout`. It is `null` for a case that passes at
   the default settings.
 
+A case can also be a whole episode in one run (see `cases/case_005.json`):
+
+- `sabotage.params.push_times`: a list of push start times, in place of
+  `push_at_s`. Every push has the same force, direction and length.
+- `recover: true`: after a fall the robot is stood back up where it fell and
+  walks on. This is a simulator reset standing in for an operator. It is not a
+  get-up skill of the walking policy.
+- `learn`: `true` lets the robot learn a reflex inside the run, trying fixes
+  recalled from memory (`fmo.memory.learn_candidates`: verified fixes first,
+  then untested ideas). A list of settings, such as
+  `[{"adapt_stance": 0.1}, {"adapt_gain": 1.2}]`, makes it try exactly those.
+  `learn` needs `recover`.
+- Verdict with `recover`: the run is judged on the LAST push. It passes if the
+  robot stayed up through the last push and covered `min_distance_m`. Earlier
+  falls are what it learns from, so they do not fail the case, but they are
+  always reported: the run's results have `falls`, `fall_times`,
+  `picked_up_times`, `push_outcomes`, `learned_reflex` and `events`.
+  Without `recover`, any fall fails the case, as before.
+
 Keep one `none` case: a plain walk on normal ground that must always pass. It
 is the check that a fix has not made the robot slow everywhere.
 

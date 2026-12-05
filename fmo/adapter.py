@@ -54,8 +54,13 @@ def _clip(candidate):
     return {name: round(min(max(value, KNOBS[name][0]), KNOBS[name][1]), 3) for name, value in candidate.items()}
 
 
-def _changed(candidate):
-    return {name: value for name, value in candidate.items() if value != DEFAULT_SETTINGS[name]}
+def _changed(candidate, start):
+    """What the candidate changes, relative to the settings the search started from.
+
+    Relative to the start and not to the factory defaults: a winning candidate may put an
+    active setting back to its default, and the gate must receive that change too.
+    """
+    return {name: value for name, value in candidate.items() if value != start[name]}
 
 
 def search(case, memory, run_case, budget=12, variants=(), seed=0, log=print):
@@ -73,7 +78,7 @@ def search(case, memory, run_case, budget=12, variants=(), seed=0, log=print):
         trial = {**memory, "settings": {**memory["settings"], **candidate}}
         outcomes = [run_case(one, trial) for one in train_on]
         entry = {
-            "set": _changed(candidate),
+            "set": _changed(candidate, start),
             "results": [outcome["result"] for outcome in outcomes],
             "score": round(sum(score(one, outcome) for one, outcome in zip(train_on, outcomes)) / len(train_on), 3),
         }
@@ -98,6 +103,6 @@ def search(case, memory, run_case, budget=12, variants=(), seed=0, log=print):
             best, best_score = candidate, value
         elif not probes:
             width = max(width * 0.8, 0.1)
-    passed = any(entry["set"] == _changed(best) and set(entry["results"]) == {"pass"} for entry in history)
-    return {"set": _changed(best), "score": best_score, "passed": passed, "runs": len(history) * len(train_on),
+    passed = any(entry["set"] == _changed(best, start) and set(entry["results"]) == {"pass"} for entry in history)
+    return {"set": _changed(best, start), "score": best_score, "passed": passed, "runs": len(history) * len(train_on),
             "history": history}

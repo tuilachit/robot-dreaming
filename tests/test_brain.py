@@ -273,8 +273,10 @@ def test_dream_on_a_sensed_rule_puts_the_threshold_in_the_measured_gap(tmp_path)
         return {"result": "pass" if ok else "fall", "t_s": 5.0, "log_path": "", "peaks": {"side_speed": peak}}
 
     found = sharpen_sensed("R1", push, "push_n", [400.0, 800.0, 1200.0], [plain, push], run_case, tmp_path)
-    assert found["ok"] and found["gap"] == [0.1, 2.6] and found["uncovered"] == [1200.0]
-    assert load_active(tmp_path)["rules"][0]["when"]["above"] == pytest.approx(0.51, abs=0.01)
+    # 400 N passes with the rule off, so it is not a hazard and its peak (2.6) must not set the threshold.
+    assert found["ok"] and found["harmless"] == [400.0] and found["uncovered"] == [1200.0]
+    assert found["gap"] == [0.1, 5.1] and 400.0 not in found["hazard_peaks"]
+    assert load_active(tmp_path)["rules"][0]["when"]["above"] == pytest.approx(0.714, abs=0.01)
     assert [event["kind"] for event in Journal(tmp_path).read()][-2:] == ["dream", "publish"]
     with pytest.raises(ValueError, match="sharpen_sensed"):
         sharpen("R1", push, [600.0], [plain, push], run_case, tmp_path)
@@ -300,3 +302,35 @@ def test_apply_lessons_publishes_a_rule_and_lifts_a_cap_in_one_gated_step(tmp_pa
     ], [plain, push], run_case, tmp_path)
     memory = load_active(tmp_path)
     assert out["ok"] and memory["settings"]["max_speed"] == 1.0 and memory["rules"][0]["when"]["above"] == 0.6
+
+
+def test_adapter_search_can_put_an_active_setting_back_to_its_default(tmp_path):
+    from fmo import loop
+    from fmo.memory import load_active, publish
+
+    publish({"version": 0, "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0, "adapt_stance": 0.1}, "rules": [], "head": None}, tmp_path)
+    case = {"schema": 1, "robot": "spot", "seed": 0, "id": "case_push", "task": {"duration_s": 5.0, "min_distance_m": 1.0},
+            "origin_run": "t", "sabotage": {"type": "push", "params": {"push_n": 800.0}}, "failure": {"kind": "fall", "t_s": 3.9}}
+
+    def run_case(case, memory):  # only a stance at the factory default (0.0) survives
+        ok = abs(memory["settings"].get("adapt_stance", 0.0)) < 0.02
+        return {"result": "pass" if ok else "fall", "t_s": 5.0, "log_path": ""}
+
+    out = loop.fit_adapter(case, [case], run_case, tmp_path, budget=40, log=lambda *_: None)
+    assert out["ok"] and "adapt_stance" in out["set"]
+    assert abs(load_active(tmp_path)["settings"].get("adapt_stance", 0.0)) < 0.02
+
+
+def test_consolidate_with_no_proposed_rules_spends_no_runs(tmp_path, monkeypatch):
+    from fmo import loop
+    from fmo.memory import publish, save_lessons
+
+    publish({"version": 0, "settings": {"max_speed": 0.7, "turn_speed_cap": 1.0}, "rules": [], "head": None}, tmp_path)
+    save_lessons([{"id": "L001", "set": {"max_speed": 0.7}, "source_case": "case_003", "by": "t", "why": "t"}], tmp_path)
+    monkeypatch.setattr(loop, "propose_rules", lambda *args, **kwargs: [])
+
+    def run_case(case, memory):
+        raise AssertionError("no run should be made when nothing was proposed")
+
+    out = loop.consolidate([], run_case, tmp_path)
+    assert out == {"ok": False, "rules": [], "reason": "no rules proposed"}

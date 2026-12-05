@@ -22,6 +22,7 @@ SETTLE_S = 1.0  # zero command first, so the robot stands up before walking
 LOG_EVERY_S = 0.1
 FRAME_EVERY_S = 1.0
 VIDEO_FPS = 25  # every second render step (render runs at 50 Hz)
+GIF_FRAME_EVERY_STEPS = 4  # 80 ms at the scenario's 50 Hz render cadence
 CAMERA_OFFSET = (-3.5, -3.5, 2.0)  # three-quarter view from behind-right, follows the base
 FALL_HEIGHT_M = 0.25  # Spot's base stands at about 0.5-0.6 m
 FALL_UP_Z = 0.5  # body z-axis tilted more than 60 degrees from vertical
@@ -139,6 +140,7 @@ def walk_smoke(
     video: bool = antioch.param(
         True, description="Record walk_smoke.mp4 with a camera that follows the robot"
     ),
+    record_both: bool = antioch.param(False, description="Save both walk.gif and walk_smoke.mp4 from this run"),
     patch_length_m: float = antioch.param(0.0, ge=0.0, le=30.0, description="Slippery strip length; 0 disables it"),
     patch_start_x_m: float = antioch.param(1.5, ge=-60.0, le=60.0, description="World X coordinate of the strip start"),
     patch_friction: float = antioch.param(0.02, ge=0.0, le=2.0, description="Friction coefficient inside the strip"),
@@ -153,6 +155,7 @@ def walk_smoke(
     from PIL import Image, ImageDraw, ImageFont
     from pxr import PhysxSchema, UsdLux, UsdPhysics
 
+    video = video or record_both
     reflexes = parse_reflex(reflex)  # before the scene is built, so a bad rule fails fast
     patch_enabled = patch_length_m > 0.0
     patch_end_x_m = patch_start_x_m + patch_length_m
@@ -308,14 +311,13 @@ def walk_smoke(
     # run.record_video is not in the pinned cloud engine (0.5.748), so capture keyframes instead.
     antioch.capture_viewport()  # discard the initial pre-scene frame
     frames = []
+    gif_frames = []
     next_frame_s = 0.0
 
     log_path = Path("outputs/walk_smoke.jsonl")
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # run.record_video and ffmpeg are both missing from the pinned engine (0.5.748). Use an ffmpeg
-    # if one can be found; otherwise save captioned JPEG frames in a zip, and make the MP4 locally
-    # with scripts/frames_to_mp4.py.
+    # The project image includes FFmpeg. Keep the JPEG archive fallback for older images.
     video_path = log_path.with_name("walk_smoke.mp4")
     frames_zip_path = log_path.with_name("walk_smoke_video_frames.zip")
     ffmpeg = shutil.which("ffmpeg")
@@ -473,7 +475,7 @@ def walk_smoke(
     peak_push_speed = 0.0  # base velocity along the push direction, in the 1 s after the push starts
 
     try:
-        for _ in range(round((SETTLE_S + duration_s) / RENDER_DT)):
+        for step in range(round((SETTLE_S + duration_s) / RENDER_DT)):
             run.raise_if_cancelled()
             world.step(render=True)
             if not state["ready"]:
@@ -503,7 +505,8 @@ def walk_smoke(
                 set_camera_view(eye=[x + ox, y + oy, oz], target=[x, y, 0.4])
             want_key = t >= next_frame_s
             want_video = video and not video_error and t >= next_video_s
-            if want_key or want_video:
+            want_gif = record_both and step % GIF_FRAME_EVERY_STEPS == 0
+            if want_key or want_video or want_gif:
                 frame = antioch.capture_viewport()
                 rgb = None
                 if frame is not None and np.asarray(frame).ndim == 3:
@@ -517,6 +520,9 @@ def walk_smoke(
                     if rgb is not None:
                         frames.append(rgb)
                     next_frame_s += FRAME_EVERY_S
+                if want_gif and rgb is not None and rgb.std() > 1:
+                    thumbnail = Image.fromarray(rgb).resize((480, round(480 * rgb.shape[0] / rgb.shape[1])))
+                    gif_frames.append(thumbnail.convert("P", palette=Image.Palette.ADAPTIVE))
                 if want_video:
                     if rgb is not None and rgb.std() > 1:  # skip blank frames before the first render
                         try:
@@ -573,13 +579,28 @@ def walk_smoke(
         sheet.save(sheet_path)
         run.add_artifact(str(sheet_path), description=f"Viewport every {FRAME_EVERY_S:g} s, left to right")
 
-    if video_proc is not None and not video_error and video_path.exists():
+    mp4_saved = video_proc is not None and not video_error and video_path.is_file()
+    if mp4_saved:
         run.add_artifact(str(video_path), description=f"Camera following the base, {VIDEO_FPS} fps")
     if frames_zip is not None and frames_zip_path.exists():
         run.add_artifact(
             str(frames_zip_path),
             description=f"Captioned video frames, {VIDEO_FPS} fps; make the MP4 with scripts/frames_to_mp4.py",
         )
+
+    if gif_frames:
+        gif_path = log_path.with_name("walk.gif")
+        gif_frames[0].save(
+            gif_path,
+            save_all=True,
+            append_images=gif_frames[1:],
+            duration=round(1000 * RENDER_DT * GIF_FRAME_EVERY_STEPS),
+            loop=0,
+        )
+        run.add_artifact(str(gif_path), description="Animated viewport recording")
+    if record_both:
+        run.check("walk GIF captured", bool(gif_frames))
+        run.check("walk MP4 captured", mp4_saved, detail=video_error or f"Encoder: {video_encoder}")
 
     ready = state["ready"] and start_xy is not None
     base_mass_kg = float(base.get_masses().numpy().reshape(-1)[0])

@@ -53,7 +53,7 @@ SENSED_HELP = {
     "tilt": "how far the body leans from upright: 0 is upright, 1 is on its side",
     "tilt_rate": "how fast the body is tipping, rad/s",
 }
-SIGNALS = ("friction", "push_n", "speed_mps", "turn_rate", *SENSED)
+SIGNALS = ("friction", "patch_friction", "push_n", "speed_mps", "turn_rate", *SENSED)
 
 
 def _read(path, default):
@@ -218,7 +218,10 @@ def encode_learn(candidates):
 def case_signals(case):
     """The conditions a case sets up, read from its sabotage parameters."""
     params = case.get("sabotage", {}).get("params", {})
-    return {"friction": params.get("friction", 1.0), "push_n": params.get("push_n", 0.0)}
+    signals = {"friction": params.get("friction", 1.0), "push_n": params.get("push_n", 0.0)}
+    if params.get("patch_length_m", 0) > 0:
+        signals["patch_friction"] = params["patch_friction"]
+    return signals
 
 
 def settings_for_case(memory, case):

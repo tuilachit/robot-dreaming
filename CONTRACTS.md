@@ -24,6 +24,10 @@ Lives in `cases/case_NNN.json`.
 - `sabotage.type`: `low_friction`, `push`, or `none`. `params` use the
   scenario's own names: `friction`, or `push_n`, `push_at_s`,
   `push_duration_s` and `push_dir_deg`.
+- A `low_friction` case can describe a localized strip by including
+  `patch_start_x_m`, `patch_length_m` and `patch_friction` alongside the
+  surrounding floor's `friction`. Memory can match `patch_friction` before
+  the run. That signal is absent for cases without a strip.
 - `failure.kind`: `fall` or `timeout`. It is `null` for a case that passes at
   the default settings.
 

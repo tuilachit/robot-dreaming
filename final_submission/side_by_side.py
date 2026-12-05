@@ -1,6 +1,8 @@
-"""Make a labelled 1920x1080 side-by-side MP4 from two walk_smoke frame zips.
+"""Make a labelled 1920x1080 side-by-side MP4 from two walk_smoke videos.
 
-uv run --with imageio-ffmpeg python final_submission/side_by_side.py LEFT.zip RIGHT.zip OUT.mp4 "Left label" "Right label" "Footer"
+Each input is a run's `walk_smoke.mp4` or its `walk_smoke_video_frames.zip`:
+
+uv run --with imageio-ffmpeg python final_submission/side_by_side.py LEFT RIGHT OUT.mp4 "Left label" "Right label" "Footer"
 """
 
 import io
@@ -15,10 +17,27 @@ W, H, PANE_W, PANE_H = 1920, 1080, 940, 529
 
 
 def frames(path):
-    with zipfile.ZipFile(path) as archive:
-        names = sorted(n for n in archive.namelist() if n.startswith("frame_") and n.endswith(".jpg"))
-        fps = float(archive.read("fps.txt")) if "fps.txt" in archive.namelist() else 25.0
-        return [archive.read(n) for n in names], fps
+    """(an iterator of PIL images, the frame rate), streamed so long videos fit in memory."""
+    if str(path).lower().endswith(".mp4"):
+        reader = imageio_ffmpeg.read_frames(str(path))
+        meta = next(reader)
+        size = meta["size"]
+        return (Image.frombytes("RGB", size, raw) for raw in reader), float(meta["fps"])
+    archive = zipfile.ZipFile(path)
+    names = sorted(n for n in archive.namelist() if n.startswith("frame_") and n.endswith(".jpg"))
+    fps = float(archive.read("fps.txt")) if "fps.txt" in archive.namelist() else 25.0
+    return (Image.open(io.BytesIO(archive.read(n))).convert("RGB") for n in names), fps
+
+
+def padded(left, right):
+    """Pairs of frames until both end; the shorter video holds its last frame."""
+    last = [None, None]
+    while True:
+        pair = [next(left, None), next(right, None)]
+        if pair[0] is None and pair[1] is None:
+            return
+        last = [new if new is not None else old for new, old in zip(pair, last, strict=True)]
+        yield last
 
 
 def font(size):
@@ -31,10 +50,10 @@ def font(size):
 
 
 def main():
-    left_zip, right_zip, out, left_label, right_label, footer = sys.argv[1:7]
-    left, fps = frames(left_zip)
-    right, _ = frames(right_zip)
-    count = max(len(left), len(right))
+    left_path, right_path, out, left_label, right_label, footer = sys.argv[1:7]
+    left, fps = frames(left_path)
+    right, _ = frames(right_path)
+    count = 0
     big, small = font(54), font(34)
     colors = {0: (230, 60, 60), 1: (40, 180, 90)}
     cmd = [
@@ -63,11 +82,11 @@ def main():
         out,
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    for i in range(count):
+    for pair in padded(left, right):
+        count += 1
         canvas = Image.new("RGB", (W, H), (18, 18, 22))
         draw = ImageDraw.Draw(canvas)
-        for side, (source, label) in enumerate(((left, left_label), (right, right_label))):
-            frame = Image.open(io.BytesIO(source[min(i, len(source) - 1)])).convert("RGB")
+        for side, (frame, label) in enumerate(zip(pair, (left_label, right_label), strict=True)):
             frame = frame.resize((PANE_W, round(PANE_W * frame.height / frame.width)))
             x = 13 + side * (PANE_W + 14)
             y = (H - frame.height) // 2 + 20

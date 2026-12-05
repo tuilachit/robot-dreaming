@@ -16,3 +16,18 @@ row for the version that is active again, and the lesson stays in
 - `rules.json`: lessons merged into general rules with conditions.
 
 Owner: Luke. Shapes are in `CONTRACTS.md`. These files are committed.
+
+## Merge note, 5 December 2026
+
+Two branches each added a `case_006`, a lesson `L004` and a memory v3 on the same afternoon.
+When they were merged, main's names were kept and the other branch's were renamed:
+
+| Was (on `brain/behaviour`) | Now |
+| --- | --- |
+| `case_006`, 800 N head-on push | `case_007` |
+| Lesson `L004`, max_speed 1.3, withdrawn | `L005` |
+| Memory v3, max_speed 1.3, withdrawn | v4 |
+
+The journal is in time order, so v4 (published 05:18 UTC, withdrawn 05:36) appears before
+v3 (published 05:46). Main's events `E000101`-`E000109` became `E000111`-`E000119`.
+The next version to publish is v5.

@@ -11,5 +11,18 @@
     "from_lessons": [
       "L002"
     ]
+  },
+  {
+    "id": "RL004",
+    "when": {
+      "signal": "patch_friction",
+      "below": 0.03
+    },
+    "set": {
+      "adapt_stance": 0.1
+    },
+    "from_lessons": [
+      "L004"
+    ]
   }
 ]

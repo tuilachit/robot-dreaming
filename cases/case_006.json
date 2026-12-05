@@ -5,20 +5,20 @@
   "seed": 7,
   "task": {
     "duration_s": 5.0,
-    "min_distance_m": 1.0
+    "min_distance_m": 3.5
   },
   "sabotage": {
-    "type": "push",
+    "type": "low_friction",
     "params": {
-      "push_n": 800.0,
-      "push_at_s": 3.0,
-      "push_duration_s": 0.2,
-      "push_dir_deg": 180.0
+      "friction": 1.0,
+      "patch_start_x_m": 1.5,
+      "patch_length_m": 2.0,
+      "patch_friction": 0.02
     }
   },
-  "origin_run": "4953c26fff1a4c63920135184df22191",
+  "origin_run": "24b25d7c1fb34b4c891a76827fb728e4",
   "failure": {
-    "kind": "timeout",
-    "t_s": 5.996000284794718
+    "kind": "fall",
+    "t_s": 3.576000169850886
   }
 }

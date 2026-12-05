@@ -66,7 +66,7 @@ def render(memory_dir=MEMORY_DIR):
 
     out = [f"# Memory card — version {memory['version']}", "",
            "Generated from `memory/active.json` and `memory/journal.jsonl`. Do not edit by hand.", "", "## In force", ""]
-    if not in_force and not memory.get("rules"):
+    if not in_force and not any(memory.get(key) for key in ("rules", "head", "detector")):
         out.append("Nothing yet: the robot runs on its default settings.")
     for name, value in in_force.items():
         out.append(f"- **{name} = {value:g}** everywhere ({KNOB_HELP.get(name, 'no description')}; default {DEFAULT_SETTINGS.get(name)})")
@@ -77,6 +77,9 @@ def render(memory_dir=MEMORY_DIR):
                                 or r["id"] in (change.get("rules") or [])))
     if memory.get("head"):
         out.append(f"- **Learned layer**: trained on {memory['head'].get('trained_on')} runs; it can only lower the speed.")
+
+    if memory.get("detector"):
+        out.append("- **Early-warning detector** scores motion during a walk.")
 
     active_rules = memory.get("rules", [])
 

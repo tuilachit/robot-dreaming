@@ -290,7 +290,7 @@ def walk_smoke(
     state = {"ready": False, "t": 0.0, "walk": None, "still": None, "push_steps": 0, "pushing": False}
     sense = {
         "step": 0,
-        "now": {"side_speed": 0.0, "tilt": 0.0, "tilt_rate": 0.0},
+        "now": {"v_forward": 0.0, "side_speed": 0.0, "tilt": 0.0, "tilt_rate": 0.0},
         "peak": {"side_speed": 0.0, "tilt": 0.0, "tilt_rate": 0.0},
         "active": [],
         "fired": 0,
@@ -309,6 +309,7 @@ def walk_smoke(
         heading = math.atan2(2.0 * (w * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
         linear, angular = (v.numpy()[0] for v in spot.robot.get_velocities())
         now = {
+            "v_forward": math.cos(heading) * float(linear[0]) + math.sin(heading) * float(linear[1]),
             "side_speed": abs(-math.sin(heading) * float(linear[0]) + math.cos(heading) * float(linear[1])),
             "tilt": 1.0 - up,
             "tilt_rate": math.hypot(float(angular[0]), float(angular[1])),
@@ -318,8 +319,8 @@ def walk_smoke(
         sense["down"] = sense["down"] or up < FALL_UP_Z or float(pos.numpy()[0][2]) < FALL_HEIGHT_M
         if sense["down"]:
             return
-        for name, value in now.items():
-            sense["peak"][name] = max(sense["peak"][name], value)
+        for name in SENSED:
+            sense["peak"][name] = max(sense["peak"][name], now[name])
         if not reflexes:
             return
         t = state["t"]

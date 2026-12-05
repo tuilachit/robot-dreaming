@@ -1,0 +1,128 @@
+"""The robot's memory: settings, rules, lessons, and the file the robot loads.
+
+The simulation's command layer can import `load_active` and `effective_settings`
+from here, so that both sides read memory the same way.
+"""
+
+import copy
+import json
+from pathlib import Path
+
+MEMORY_DIR = Path("memory")
+
+# Allowed range for each setting. The ranges are first guesses: tighten them once
+# the real robot's limits are known.
+KNOBS = {
+    "max_speed": (0.1, 2.0),
+    "turn_speed_cap": (0.1, 2.0),
+    "replan_interval_s": (0.1, 5.0),
+    "obstacle_margin_m": (0.1, 2.0),
+    "low_friction_speed": (0.1, 2.0),
+    "settle_after_push_s": (0.0, 5.0),
+}
+
+DEFAULT_SETTINGS = {
+    "max_speed": 1.0,
+    "turn_speed_cap": 1.0,
+    "replan_interval_s": 1.0,
+    "obstacle_margin_m": 0.5,
+    "low_friction_speed": 1.0,
+    "settle_after_push_s": 0.0,
+}
+
+# Sensed fields a rule may test. These match the run log in CONTRACTS.md.
+SIGNALS = ("slope_deg", "friction", "obstacle_dist_m", "speed_mps", "turn_rate", "push_n")
+
+
+def _read(path, default):
+    path = Path(path)
+    return json.loads(path.read_text()) if path.exists() else default
+
+
+def _write(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def load_active(memory_dir=MEMORY_DIR):
+    default = {"version": 0, "settings": dict(DEFAULT_SETTINGS), "rules": [], "head": None}
+    return _read(Path(memory_dir) / "active.json", default)
+
+
+def load_lessons(memory_dir=MEMORY_DIR):
+    return _read(Path(memory_dir) / "lessons.json", [])
+
+
+def save_lessons(lessons, memory_dir=MEMORY_DIR):
+    _write(Path(memory_dir) / "lessons.json", lessons)
+
+
+def save_rules(rules, memory_dir=MEMORY_DIR):
+    _write(Path(memory_dir) / "rules.json", rules)
+
+
+def check_settings(changes):
+    """Raise ValueError unless every change is a known setting inside its range."""
+    if not isinstance(changes, dict) or not changes:
+        raise ValueError("a change must set at least one setting")
+    for name, value in changes.items():
+        if name not in KNOBS:
+            raise ValueError(f"unknown setting: {name}")
+        low, high = KNOBS[name]
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not low <= value <= high:
+            raise ValueError(f"{name}={value!r} is outside {low} to {high}")
+
+
+def check_rule(rule):
+    when = rule.get("when", {})
+    if when.get("signal") not in SIGNALS:
+        raise ValueError(f"unknown signal: {when.get('signal')}")
+    limits = [key for key in ("below", "above") if key in when]
+    if len(limits) != 1 or not isinstance(when[limits[0]], (int, float)):
+        raise ValueError("a rule needs exactly one numeric 'below' or 'above'")
+    check_settings(rule.get("set"))
+
+
+def rule_applies(rule, signals):
+    when = rule["when"]
+    value = signals.get(when["signal"])
+    if value is None:
+        return False
+    return value < when["below"] if "below" in when else value > when["above"]
+
+
+def effective_settings(memory, signals):
+    """Settings for this moment: the base settings, overridden by each rule that applies."""
+    settings = dict(memory["settings"])
+    for rule in memory.get("rules", []):
+        if rule_applies(rule, signals):
+            settings.update(rule["set"])
+    return settings
+
+
+def with_lesson(memory, lesson):
+    """A copy of memory with the lesson's settings applied. Nothing is published."""
+    check_settings(lesson["set"])
+    candidate = copy.deepcopy(memory)
+    candidate["settings"].update(lesson["set"])
+    return candidate
+
+
+def with_rules(memory, rules, reset=()):
+    """A copy of memory with these rules, and the named settings put back to their defaults."""
+    for rule in rules:
+        check_rule(rule)
+    candidate = copy.deepcopy(memory)
+    candidate["rules"] = list(rules)
+    for name in reset:
+        candidate["settings"][name] = DEFAULT_SETTINGS[name]
+    return candidate
+
+
+def publish(candidate, memory_dir=MEMORY_DIR):
+    """Write the candidate as the next version of active.json. Call only after the gate passes."""
+    published = copy.deepcopy(candidate)
+    published["version"] = load_active(memory_dir)["version"] + 1
+    _write(Path(memory_dir) / "active.json", published)
+    return published

@@ -31,9 +31,15 @@ Lives in `memory/active.json`. The committed file holds the defaults.
                 "set": {"max_speed": 0.4}, "from_lessons": ["L003"]}],
      "head": null}
 
-A rule's `set` overrides `settings` while its `when` condition is true. `signal`
-is one of the sensed fields in the run log. `head` is the path to the small
-network's weights, or null.
+A rule's `set` overrides `settings` while its `when` condition is true. `when`
+has a `signal`, which is one of the sensed fields in the run log, and exactly one
+of `below` or `above`. `head` is the path to the small network's weights, or
+null.
+
+The command layer should not parse this file itself. Call
+`fmo.memory.load_active()` once, then `fmo.memory.effective_settings(memory,
+signals)` each step with the current sensed values. It returns the settings to
+use right now, with the rules already applied.
 
 ## 3. Run log
 
@@ -67,6 +73,11 @@ Written by Roy. Called by Luke's verify gate.
 
     run_case(case, memory) -> {"result": "pass" | "fall" | "collision" | "timeout",
                                "t_s": float, "log_path": str}
+
+`case` is a case file as a dict. `memory` is a dict in the memory-file shape,
+not a path: the verify gate tests a candidate before it is published, so the
+candidate is not on disk yet. If the simulation needs a file, `run_case` writes
+a temporary one.
 
 ## 6. The scenario
 

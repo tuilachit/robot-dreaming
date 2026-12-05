@@ -19,6 +19,7 @@ from pathlib import Path
 from queue import Queue
 from uuid import uuid4
 
+from fmo import memory_graph
 from fmo.cases import scenario_params
 
 EMPTY_MEMORY = {"version": 0, "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0}, "rules": [], "head": None}
@@ -535,6 +536,11 @@ def handler_for(app):
                     return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
                 if path == "/api/state":
                     return self._send(200, app.state())
+                if path == "/api/memory":  # The /memory page: layers and knowledge graph, read-only.
+                    return self._send(200, memory_graph.build(app.root))
+                if path in ("/memory", "/memory.html", "/memory.js"):
+                    file = WEB / ("memory.js" if path.endswith(".js") else "memory.html")
+                    return self._send(200, file.read_bytes(), STATIC_TYPES.get(file.suffix, "text/html; charset=utf-8"))
                 if path.startswith("/api/job/"):
                     job = app.job(path.rsplit("/", 1)[1])
                     return self._send(200 if job else 404, job or {"error": "No such job"})

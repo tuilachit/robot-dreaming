@@ -53,8 +53,9 @@ Work in your own folders. Ask before editing someone else's.
 
 ## Working together
 
-- Push small commits to `main`. Run `git pull --rebase` before you push.
-- Use a branch only for something that may break other people's work.
+- Work on a branch, such as `sim/walk-smoke` or `brain/behaviour`, and open a
+  pull request into `main`. Keep pull requests small and merge them often.
+- Before you open one, run `git fetch` and rebase on `origin/main`.
 - The team shares one GPU session at a time. Say in chat when you start and
   finish a cloud run, keep runs short, and use `--no-stream` for batches.
 - Never commit `.env`, `antioch.yaml`, model weights or downloaded assets.

@@ -21,5 +21,25 @@
       "case_004": "pass"
     },
     "time_to_fix_s": 376.0805573750986
+  },
+  {
+    "version": 2,
+    "event": "recheck of v2 after main's foot-grip friction change (new physics)",
+    "results": {
+      "case_001": "timeout",
+      "case_002": "fall",
+      "case_003": "pass",
+      "case_004": "fall"
+    }
+  },
+  {
+    "version": 2,
+    "event": "recheck of v2 with min-friction limited to slippery floors",
+    "results": {
+      "case_001": "timeout",
+      "case_002": "pass",
+      "case_003": "pass",
+      "case_004": "pass"
+    }
   }
 ]

@@ -118,6 +118,8 @@ def consolidate(cases, run_case, memory_dir=MEMORY_DIR, use_model=None):
         rules = propose_rules(lessons, cases, use_model=use_model)
     except (ValueError, KeyError) as error:
         return {"ok": False, "rules": [], "reason": f"Proposal was not allowed: {error}"}
+    if not rules:  # Nothing to test, so spend no simulator runs.
+        return {"ok": False, "rules": [], "reason": "no rules proposed"}
     covered = {lesson_id for rule in rules for lesson_id in rule["from_lessons"]}
     reset = {name for lesson in lessons if lesson["id"] in covered for name in lesson["set"]}
     for rule in rules:
@@ -192,7 +194,7 @@ def fit_adapter(case, cases, run_case, memory_dir=MEMORY_DIR, budget=12, variant
         "search", "adapter-search", {name: found[name] for name in ("history", "set", "score", "passed")},
         case=case["id"], version=memory["version"], refs=[failure["id"]], runs=journal.runs_since(mark),
     )
-    if not found["passed"]:
+    if not found["passed"] or not found["set"]:
         return {"ok": False, "reason": "no adapter in the budget passed the case", **found}
     lessons = load_lessons(memory_dir)
     lesson = {

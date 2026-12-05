@@ -306,11 +306,28 @@ def history(root, version):
             score = f"{data.get('passed')} of {data.get('total')} saved cases passed"
             detail = ", ".join(f"{k} {v}" for k, v in res.items())
             text = f"Verify gate {'ACCEPTED' if data.get('ok') else 'REJECTED'} the fix: {score} ({detail})"
+            if data.get("worsened"):
+                text += f". Made worse: {', '.join(data['worsened'])}"
             kind = "gate_ok" if data.get("ok") else "gate_rejected"
         elif kind == "publish":
             change = (data.get("change") or {})
             sets = ", ".join(f"{k} = {v}" for k, v in (change.get("set") or {}).items())
-            text = f"Published memory v{data.get('version')}: {sets} (fixed in {data.get('time_to_fix_s', 0) / 60:.0f} min)"
+            when = change.get("when") or {}
+            cond = f" when {when.get('signal')} is above {when.get('above')}" if when else ""
+            how = "set by a dream" if e.get("actor") == "dream" else f"fixed in {data.get('time_to_fix_s', 0) / 60:.0f} min"
+            text = f"Published memory v{data.get('version')}: {sets}{cond} ({how})"
+        elif kind == "withdraw":
+            text = data.get("what") or f"Memory v{data.get('version')} withdrawn"
+        elif kind == "dream":
+            peaks = data.get("hazard_peaks") or {}
+            text = (f"Dream on rule {data.get('rule')}: replayed the failure at {data.get('axis')} = "
+                    f"{', '.join(str(v) for v in sorted(list(peaks) + (data.get('uncovered') or []) + (data.get('harmless') or []), key=float))}. ")
+            if data.get("gap"):
+                text += f"{data.get('signal')} peaks at {data['gap'][0]} in quiet walks and {data['gap'][1]} in the weakest push the rule fixes. "
+            text += (f"Threshold {data.get('from')} -> {data.get('to')}." if data.get("ok")
+                     else f"Threshold unchanged: {data.get('reason', '')}")
+            if data.get("uncovered"):
+                text += f" Not fixed by the rule at {data['uncovered']}."
         else:
             text = json.dumps(data)[:200]
         events.append({"id": e.get("id"), "at": e.get("at"), "kind": kind, "case": case, "version": e.get("version"), "text": text})

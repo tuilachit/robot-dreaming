@@ -142,6 +142,70 @@ def encode_reflexes(memory):
     return "|".join(parts)
 
 
+# Untested ideas for in-run learning: one plain move per setting a reflex can change. They come after
+# every fix the gate has verified, and nothing here is known to work.
+IDEAS = (
+    {"max_speed": 0.5},
+    {"adapt_stance": 0.1},
+    {"adapt_knee": -0.2},
+    {"adapt_gain": 1.2},
+)
+
+
+def verified_fixes(lessons):
+    """Fixes the gate has passed, from saved lessons: those verified as a reflex first, then the rest."""
+    passed = [lesson for lesson in lessons
+              if lesson.get("verified", {}).get("target_result") == "pass" and not lesson["verified"].get("broke")]
+    as_reflex = [lesson for lesson in passed if (lesson.get("when") or {}).get("signal") in SENSED]
+    fixes = []
+    for lesson in [*as_reflex, *[lesson for lesson in passed if lesson not in as_reflex]]:
+        if lesson["set"] not in [fix["set"] for fix in fixes]:
+            fixes.append({"set": lesson["set"], "lesson": lesson.get("id")})
+    return fixes
+
+
+def with_fixes(memory, lessons):
+    """A copy of memory that carries its verified fixes, so a run can recall them. Nothing is published."""
+    candidate = copy.deepcopy(memory)
+    candidate["fixes"] = verified_fixes(lessons)
+    return candidate
+
+
+def learn_candidates(memory, ideas=IDEAS):
+    """What the robot may try after a fall, in order: verified fixes first (recall), then untested ideas.
+
+    Verified fixes are the `set` of each rule on a sensed signal, then `memory["fixes"]` (see `with_fixes`).
+    Each entry is {"set", "verified", "source"}.
+    """
+    found = []
+
+    def add(changes, verified, source):
+        check_settings(changes)
+        if changes not in [entry["set"] for entry in found]:
+            found.append({"set": dict(changes), "verified": verified, "source": source})
+
+    for rule in reflexes(memory):
+        add(rule["set"], True, rule.get("id"))
+    for fix in memory.get("fixes", []):
+        add(fix["set"], True, fix.get("lesson"))
+    for idea in ideas:
+        add(idea, False, "idea")
+    return found
+
+
+def encode_learn(candidates):
+    """Candidate fixes as one string for the scenario's `learn` parameter: `adapt_gain=1.2|adapt_hip=0.1;adapt_gain=1.1`.
+
+    `candidates` is a list of settings dicts, or of entries from `learn_candidates`. No commas, as in `encode_reflexes`.
+    """
+    parts = []
+    for candidate in candidates:
+        changes = candidate.get("set", candidate) if isinstance(candidate.get("set"), dict) else candidate
+        check_settings(changes)
+        parts.append(";".join(f"{name}={value:g}" for name, value in sorted(changes.items())))
+    return "|".join(parts)
+
+
 def case_signals(case):
     """The conditions a case sets up, read from its sabotage parameters."""
     params = case.get("sabotage", {}).get("params", {})

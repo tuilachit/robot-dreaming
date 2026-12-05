@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "robot": "spot",
+  "id": "case_005",
+  "seed": 7,
+  "task": {
+    "duration_s": 12.0,
+    "min_distance_m": 3.0
+  },
+  "sabotage": {
+    "type": "push",
+    "params": {
+      "push_n": 800.0,
+      "push_times": [3.0, 9.0],
+      "push_duration_s": 0.2,
+      "push_dir_deg": 90.0
+    }
+  },
+  "recover": true,
+  "learn": true,
+  "origin_run": "e7a3226579264475a099db9de1369a79",
+  "failure": {
+    "kind": null,
+    "t_s": 13.0
+  }
+}

@@ -5,7 +5,9 @@
 Both publish only if the verify gate passes.
 """
 
+import json
 import time
+from pathlib import Path
 
 from fmo import report
 from fmo import verify as gate
@@ -115,6 +117,78 @@ def fix_failure(case, rows, cases, run_case, memory_dir=MEMORY_DIR, use_model=No
                 "time_to_fix_s": time_to_fix_s}
     return {"ok": False, "lesson": None, "rejected": rejected, "version": memory["version"],
             "time_to_fix_s": None}
+
+
+def learned_in_run(folder):
+    """What one run learned, read from its saved record: the reflex, the event timeline and the case."""
+    folder = Path(folder)
+    run = json.loads((folder / "run.json").read_text())
+    results = run.get("results") or {}
+    learned = results.get("learned_reflex")
+    return {
+        "run": str(run.get("scenario_run_id", folder.name)),
+        "case": json.loads((folder / "case.json").read_text()) if (folder / "case.json").is_file() else None,
+        "learned": json.loads(learned) if isinstance(learned, str) and learned else learned or None,
+        "events": json.loads(results["events"]) if isinstance(results.get("events"), str) and results["events"] else [],
+        "result": results.get("result"),
+        "falls": results.get("falls"),
+        "push_outcomes": results.get("push_outcomes"),
+    }
+
+
+def consolidate_run(folder, cases, run_case, memory_dir=MEMORY_DIR):
+    """Turn what the robot learned inside one run into long-term memory, if the verify gate agrees.
+
+    `folder` is the run's output folder (run.json and case.json). The reflex the run learned is kept
+    only if it HELD a push in that run. It becomes a lesson (`by: "in-run"`), is journalled with the
+    run id, and is published only if every saved case still passes with it. Until then it is provisional.
+    """
+    found = learned_in_run(folder)
+    learned, case = found["learned"], found["case"]
+    memory = load_active(memory_dir)
+    journal = Journal(memory_dir)
+    if not learned or not learned.get("held"):
+        reason = "the run learned no reflex" if not learned else "the learned reflex did not hold a push in the run"
+        return {"ok": False, "lesson": None, "reason": reason, "version": memory["version"], "run": found["run"]}
+    when = {"signal": learned["signal"], "above": learned["threshold"]}
+    if any(rule["when"] == when and rule["set"] == learned["fix"] for rule in memory.get("rules", [])):
+        return {"ok": False, "lesson": None, "reason": "memory already has this reflex", "version": memory["version"],
+                "run": found["run"]}
+    run_case = traced(run_case, journal)
+    lessons = load_lessons(memory_dir)
+    times = {name: [event["t_s"] for event in found["events"] if event["event"] == name] for name in ("fall", "armed", "held")}
+    lesson = {
+        "id": f"L{len(lessons) + 1:03d}", "set": learned["fix"], "when": when, "by": "in-run",
+        "why": (f"Learned inside run {found['run']}: fell at {times['fall']} s, armed candidate {learned['candidate']} "
+                f"on {learned['signal']} above {learned['threshold']:g} at {times['armed']} s, held a push at {times['held']} s."),
+        "source_case": case and case["id"], "source_run": found["run"], "provisional": True,
+    }
+    data = {"set": lesson["set"], "when": when, "why": lesson["why"], "lesson": lesson["id"], "provisional": True,
+            "events": found["events"]}
+    proposal = journal.append("proposal", "in-run", data, case=case and case["id"], version=memory["version"],
+                              runs=[found["run"]])
+    mark = journal.mark()
+    candidate = with_lesson(memory, lesson)
+    target = case["id"] if case and case["id"] in {saved["id"] for saved in cases} else None
+    # The source run is itself this case's result under the current memory, so it is not run again.
+    known = {target: "pass"} if target and found["result"] == "pass" else None
+    baseline = gate.baseline(memory, cases, run_case, memory_dir, known=known)
+    check = gate.verify(candidate, cases, run_case, baseline, target_id=target)
+    checked = _log_gate(journal, case, memory, check, proposal, mark)
+    lesson["verified"] = {"passed": check["passed"], "total": check["total"], "broke": check["broke"],
+                          "target_result": check["results"].get(target) if target else None}
+    if not check["ok"]:
+        return {"ok": False, "lesson": lesson, "reason": f"the gate refused it: broke {check['broke']}, fixed {check['fixed']}",
+                "version": memory["version"], "run": found["run"], "results": check["results"]}
+    del lesson["provisional"]
+    candidate.setdefault("fixes", [])
+    if lesson["set"] not in [fix["set"] for fix in candidate["fixes"]]:
+        candidate["fixes"].append({"set": lesson["set"], "lesson": lesson["id"]})
+    published = publish(candidate, memory_dir)
+    save_lessons([*lessons, lesson], memory_dir)
+    _log_publish(journal, case, published, lesson, [proposal, checked], source_run=found["run"])
+    report.record(published["version"], check["results"], f"lesson {lesson['id']} learned in run {found['run']}", memory_dir)
+    return {"ok": True, "lesson": lesson, "version": published["version"], "run": found["run"], "results": check["results"]}
 
 
 def consolidate(cases, run_case, memory_dir=MEMORY_DIR, use_model=None):

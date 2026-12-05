@@ -4,6 +4,19 @@ This is the first step toward `walk_to_goal`. It proves that the policy loads on
 Antioch, that a velocity command moves the robot, and that a fall is detected.
 `friction`, `speed_mps` and a timed push (`push_n`, `push_at_s`, `push_duration_s`,
 `push_dir_deg`) are exposed so the same scenario can be pushed into failure.
+
+Three further parameters make one run a whole episode:
+
+- `push_times` gives several pushes, e.g. `3.0|9.0` (same length). `push_dirs` (`90|-90|180`) and
+  `push_forces` (`800|600`) give each push its own direction and force; empty = `push_dir_deg` / `push_n`.
+  `push_dirs` are relative to the robot's heading when the push starts (90 = its left, -90 = its right,
+  180 = head-on from the front), because a fall and a stand-up turn the robot. `push_dir_deg` alone is in
+  the world frame, unchanged: after a fall a second push at "90" is no longer a push to the robot's left.
+- `recover` stands the robot back up where it fell. This is a simulator reset standing
+  in for an operator who picks the robot up. It is not a get-up behaviour of the policy.
+- `learn` is the robot's short-term memory: after a fall it works out which sensed
+  signal gave the warning, arms a reflex on it with a fix from long-term memory, and
+  moves to the next fix if that one fails. See `ShortTermMemory`. No model is called.
 """
 
 import io
@@ -29,6 +42,20 @@ SENSE_EVERY_STEPS = 10  # sense at 50 Hz, the rate the walking policy runs at
 REFLEX_HOLD_S = 1.0  # a reflex stays on this long after its signal clears
 SENSE_GRACE_S = 0.5  # ignore the lurch as the gait starts: no sensing for this long after settling
 SENSED = ("side_speed", "tilt", "tilt_rate")
+RECOVER_WAIT_S = 1.0  # after a fall, wait at most this long for the robot to lie still
+RECOVER_STILL_MPS = 0.1  # "lying still": base slower than this (m/s, and rad/s for rotation)
+RECOVER_SETTLE_S = 1.0  # after being stood up: zero command for this long, then walk again
+RECOVER_TRIES = 3  # stand-up attempts per fall
+# Short-term memory. A fall is detected about 1 s after the disturbance that caused it (800 N push at
+# 3.0 s, fall at 3.976 s), so the warning is looked for in the 1.5 s before the fall, and the run's
+# "normal" is everything older than that.
+LEARN_LOOKBACK_S = 1.5
+# The learned threshold is LEARN_RATIO x this run's normal peak, but never below the floor. With the
+# measured numbers: a plain walk peaks at 0.10 m/s sideways (threshold 0.4), a low-friction walk at
+# about 0.35 (threshold 1.4), and an 800 N push reaches 4.9. So 4x normal clears ordinary walking on
+# either surface by a wide margin and is still crossed in the first moments of a push.
+LEARN_RATIO = 4.0
+LEARN_FLOOR = {"side_speed": 0.3, "tilt": 0.05, "tilt_rate": 0.5}
 # Allowed reflex settings and their ranges. Mirrors KNOBS in fmo/memory.py.
 REFLEX_SETTINGS = {
     "max_speed": (0.1, 2.0),
@@ -71,6 +98,166 @@ def parse_reflex(text: str) -> list[dict]:
     return rules
 
 
+def parse_push_times(text: str, push_at_s: float) -> list[float]:
+    """Push start times from `push_times` (`3.0|9.0`). Empty means the single push at `push_at_s`."""
+    if not text.strip():
+        return [push_at_s]
+    try:
+        times = [float(piece) for piece in text.split("|") if piece.strip()]
+    except ValueError as error:
+        raise ValueError(f"bad push_times {text!r}: {error}") from None
+    if not times or any(t < 0 for t in times) or sorted(set(times)) != times:
+        raise ValueError(f"bad push_times {text!r}: times must be positive and increasing")
+    return times
+
+
+def parse_per_push(text: str, count: int, default: float, low: float, high: float, name: str) -> list[float]:
+    """One value per push from `90|-90|180`. Empty means every push uses `default` (the single-value parameter)."""
+    if not text.strip():
+        return [default] * count
+    try:
+        values = [float(piece) for piece in text.split("|") if piece.strip()]
+    except ValueError as error:
+        raise ValueError(f"bad {name} {text!r}: {error}") from None
+    if len(values) != count:
+        raise ValueError(f"bad {name} {text!r}: {len(values)} values for {count} pushes")
+    if any(not low <= value <= high for value in values):
+        raise ValueError(f"bad {name} {text!r}: each value must be between {low} and {high}")
+    return values
+
+
+def parse_learn(text: str) -> list[dict]:
+    """Candidate fixes for in-run learning, in the order to try them: `adapt_gain=1.2|adapt_hip=0.1;adapt_gain=1.1`.
+
+    Each candidate is a set of reflex settings. See fmo/memory.py `encode_learn`.
+    """
+    candidates = []
+    for part in filter(None, (piece.strip() for piece in text.split("|"))):
+        try:
+            changes = {name.strip(): float(value) for name, value in (item.split("=") for item in part.split(";") if item)}
+        except ValueError as error:
+            raise ValueError(f"bad learn candidate {part!r}: {error}") from None
+        if not changes:
+            raise ValueError(f"bad learn candidate {part!r}: it sets nothing")
+        for name, value in changes.items():
+            if name not in REFLEX_SETTINGS:
+                raise ValueError(f"bad learn candidate {part!r}: unknown setting {name!r}")
+            low, high = REFLEX_SETTINGS[name]
+            if not low <= value <= high:
+                raise ValueError(f"bad learn candidate {part!r}: {name} must be between {low} and {high}")
+        candidates.append(changes)
+    return candidates
+
+
+class ShortTermMemory:
+    """What the robot learns inside one run, from its own falls. Plain Python: no simulator, no model.
+
+    While the robot walks, `observe` keeps the last LEARN_LOOKBACK_S of sensed values and the peak of
+    everything older (this run's normal). The normal is frozen at the first fall.
+
+    On a fall with no reflex armed, `on_fall` picks the trigger: each signal gets a threshold of
+    LEARN_RATIO x its normal peak (at least its floor), and the signal that crossed its threshold
+    EARLIEST before the fall wins, because it gives the most warning. Ties go to the signal that rose
+    furthest above its normal. A reflex is then armed on that signal with the first untried candidate.
+
+    On a fall with the reflex armed: if it fired, the fix did not work, so the next candidate is armed.
+    If it never fired, the trigger was wrong, so another signal is picked.
+
+    `on_push_survived` marks the reflex as held when a push was survived with the reflex fired.
+    """
+
+    def __init__(self, candidates: list[dict]):
+        self.candidates = candidates
+        self.index = -1  # candidate now armed
+        self.rule = None  # the armed reflex, in the same shape parse_reflex returns
+        self.held = False
+        self.exhausted = False
+        self.events: list[dict] = []
+        self.recent: list[tuple[float, dict]] = []
+        self.normal = dict.fromkeys(SENSED, 0.0)
+        self.normal_samples = 0
+        self.frozen = False
+
+    def observe(self, t: float, now: dict) -> None:
+        self.recent.append((t, dict(now)))
+        while self.recent and self.recent[0][0] < t - LEARN_LOOKBACK_S:
+            _, old = self.recent.pop(0)
+            if not self.frozen:
+                self.normal_samples += 1
+                for name in SENSED:
+                    self.normal[name] = max(self.normal[name], old[name])
+
+    def forget_recent(self) -> None:
+        """Drop the recent window, e.g. when the robot is stood back up."""
+        self.recent = []
+
+    def threshold(self, signal: str) -> float:
+        return round(max(LEARN_RATIO * self.normal[signal], LEARN_FLOOR[signal]), 3)
+
+    def _pick_trigger(self, skip: tuple = ()) -> dict | None:
+        best = None
+        for signal in SENSED:
+            if signal in skip:
+                continue
+            limit = self.threshold(signal)
+            crossed = [(t, now[signal]) for t, now in self.recent if now[signal] > limit]
+            if not crossed:
+                continue
+            peak = max(value for _, value in crossed)
+            key = (crossed[0][0], -peak / limit)
+            if best is None or key < best[0]:
+                best = (key, {"signal": signal, "threshold": limit, "crossed_at_s": round(crossed[0][0], 3),
+                              "peak": round(peak, 3), "normal": round(self.normal[signal], 4)})
+        return best[1] if best else None
+
+    def _arm(self, t: float, trigger: dict) -> None:
+        self.rule = {"signal": trigger["signal"], "op": ">", "threshold": trigger["threshold"],
+                     "set": dict(self.candidates[self.index]), "until": -1.0, "last_fired": None, "learned": True}
+        self.events.append({"t_s": round(t, 3), "event": "armed", "candidate": self.index,
+                            "fix": dict(self.candidates[self.index]), **trigger})
+
+    def on_fall(self, t: float, fired: bool) -> None:
+        self.frozen = True
+        if self.exhausted or not self.candidates:
+            return
+        if self.rule is None or not fired:
+            if self.normal_samples == 0:
+                self.events.append({"t_s": round(t, 3), "event": "no_normal",
+                                    "why": "fell before there was any normal walking to compare with"})
+                return
+            missed = (self.rule["signal"],) if self.rule else ()
+            if self.rule:
+                self.events.append({"t_s": round(t, 3), "event": "reflex_missed", "signal": self.rule["signal"]})
+            trigger = self._pick_trigger(skip=missed)
+            if trigger is None:
+                self.events.append({"t_s": round(t, 3), "event": "no_trigger",
+                                    "why": "no sensed signal rose above its threshold before the fall"})
+                return
+            self.index = max(self.index, 0)
+            self._arm(t, trigger)
+            return
+        self.events.append({"t_s": round(t, 3), "event": "fix_failed", "candidate": self.index, "fix": dict(self.rule["set"])})
+        self.held = False
+        if self.index + 1 >= len(self.candidates):
+            self.exhausted, self.rule = True, None
+            self.events.append({"t_s": round(t, 3), "event": "out_of_candidates"})
+            return
+        self.index += 1
+        self._arm(t, {name: self.rule[name] for name in ("signal", "threshold")})
+
+    def on_push_survived(self, t: float, fired: bool) -> None:
+        if self.rule is not None and fired and not self.held:
+            self.held = True
+            self.events.append({"t_s": round(t, 3), "event": "held", "candidate": self.index, "fix": dict(self.rule["set"])})
+
+    def learned(self) -> dict | None:
+        """The reflex this run ended with, or None if nothing was learned."""
+        if self.rule is None:
+            return None
+        return {"signal": self.rule["signal"], "threshold": self.rule["threshold"], "fix": dict(self.rule["set"]),
+                "candidate": self.index, "held": self.held}
+
+
 @antioch.scenario(
     tags=["walk-smoke"],
     config=antioch.SimulationConfig(
@@ -107,6 +294,23 @@ def walk_smoke(
     reflex: str = antioch.param(
         "", description="Reflex rules applied during the run when the robot senses a condition; see parse_reflex"
     ),
+    push_times: str = antioch.param(
+        "", description="Several pushes: start times joined by |, e.g. 3.0|9.0. Empty = one push at push_at_s"
+    ),
+    push_dirs: str = antioch.param(
+        "",
+        description="A direction per push in push_times, deg from the robot's heading (90 = its left, 180 = head-on),"
+        " joined by |, e.g. 90|-90|180. Empty = push_dir_deg (world frame) for every push",
+    ),
+    push_forces: str = antioch.param(
+        "", description="A force per push in push_times, N, joined by |, e.g. 800|600. Empty = push_n for every push"
+    ),
+    recover: bool = antioch.param(
+        False, description="After a fall, stand the robot back up where it fell (a simulator reset) and walk on"
+    ),
+    learn: str = antioch.param(
+        "", description="In-run learning: candidate fixes to try after a fall, joined by |; see parse_learn"
+    ),
     video: bool = antioch.param(
         True, description="Record walk_smoke.mp4 with a camera that follows the robot"
     ),
@@ -122,6 +326,10 @@ def walk_smoke(
     from pxr import PhysxSchema, UsdLux, UsdPhysics
 
     reflexes = parse_reflex(reflex)  # before the scene is built, so a bad rule fails fast
+    starts = parse_push_times(push_times, push_at_s) if push_n > 0 else []
+    dirs = parse_per_push(push_dirs, len(starts), push_dir_deg, -180.0, 180.0, "push_dirs")
+    forces = parse_per_push(push_forces, len(starts), push_n, 0.0, 5000.0, "push_forces")
+    memory = ShortTermMemory(parse_learn(learn)) if learn.strip() else None
     world = antioch.world()
     world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
     UsdLux.DomeLight.Define(antioch.stage(), "/World/Light").CreateIntensityAttr(1500)
@@ -172,10 +380,37 @@ def walk_smoke(
             friction_materials.append(f"{prim.GetPath()}={grip}")
     world.reset()
 
-    push_dir = np.array([math.cos(math.radians(push_dir_deg)), math.sin(math.radians(push_dir_deg)), 0.0])
-    push_force = (push_n * push_dir).reshape(1, 3)
-    push_end_s = push_at_s + push_duration_s
-    state = {"ready": False, "t": 0.0, "walk": None, "still": None, "push_steps": 0, "pushing": False}
+    def unit(deg: float) -> "np.ndarray":
+        return np.array([math.cos(math.radians(deg)), math.sin(math.radians(deg)), 0.0])
+
+    # Each push has its own direction and force (`push_dirs`, `push_forces`); without them all pushes share
+    # `push_dir_deg` and `push_n`, exactly as before. `push_dir_deg` is in the WORLD frame, as it always was.
+    # `push_dirs` are relative to the robot's heading at the moment of each push (see on_physics_step).
+    relative = bool(push_dirs.strip())
+    pushes = [
+        {"at_s": start, "outcome": "pending", "steps": 0, "dir_deg": deg, "force_n": force, "unit": unit(deg),
+         "force": (force * unit(deg)).reshape(1, 3), "heading_deg": 0.0}
+        for start, deg, force in zip(starts, dirs, forces)
+    ]
+
+    def push_near(t: float, within_s: float) -> dict | None:
+        """The push that started in the `within_s` before `t`, or None."""
+        return next((push for push in pushes if push["at_s"] <= t < push["at_s"] + within_s), None)
+
+    state = {
+        "ready": False, "t": 0.0, "walk": None, "still": None, "push_steps": 0, "pushing": False,
+        "phase": "walk",  # walk, down (fallen, waiting to lie still) or settle (just stood up)
+        "phase_until": 0.0,
+        "tries": 0,
+        "sense_from": SETTLE_S + SENSE_GRACE_S,
+        "stand_z": None,
+        "heading": 0.0,
+        "recover_error": "",
+    }
+    falls: list[float] = []
+    picked_up: list[float] = []
+    events: list[dict] = []
+    sensed_rows: list[dict] = []  # every sensing update (50 Hz), written once at the end as walk_sensed.jsonl
     sense = {
         "step": 0,
         "now": {"side_speed": 0.0, "tilt": 0.0, "tilt_rate": 0.0},
@@ -189,9 +424,79 @@ def walk_smoke(
         "cmd_dist": 0.0,  # forward distance actually commanded, m
     }
 
+    def quiet() -> None:
+        """Switch every reflex off and put the command and the output layer back to the pre-run values."""
+        for rule in reflexes:
+            rule["until"] = -1.0
+        sense["active"] = []
+        state["walk"][0], state["walk"][2] = speed_mps, turn_rate
+        set_adapter(static)
+
+    def learned_fired(since: float) -> bool:
+        rule = memory.rule if memory else None
+        return bool(rule) and rule["last_fired"] is not None and rule["last_fired"] >= since
+
+    def close_push(index: int, t: float) -> None:
+        """Settle the outcome of a push once its window of blame is over (the next push, or the end)."""
+        push = pushes[index]
+        if push["outcome"] != "pending":
+            return
+        push["outcome"] = "stayed_up" if push["steps"] else "not_applied"
+        if push["steps"] and memory:
+            memory.on_push_survived(t, learned_fired(push["at_s"]))
+
+    def on_fall(t: float) -> None:
+        falls.append(t)
+        events.append({"t_s": round(t, 3), "event": "fall"})
+        blamed = [push for push in pushes if push["at_s"] <= t and push["steps"]]
+        if blamed and blamed[-1]["outcome"] == "pending":
+            blamed[-1]["outcome"] = "fell"
+        if memory:
+            armed = memory.rule
+            memory.on_fall(t, learned_fired(t - LEARN_LOOKBACK_S))
+            if memory.rule is not armed:
+                if armed is not None:
+                    reflexes[:] = [rule for rule in reflexes if rule is not armed]
+                if memory.rule is not None:
+                    reflexes.append(memory.rule)
+        if recover:
+            quiet()
+            state["phase"], state["phase_until"], state["tries"] = "down", t + RECOVER_WAIT_S, 0
+        else:
+            sense["down"] = True  # Once down, nothing more is recorded and no reflex fires.
+
+    def stand_up(t: float, x: float, y: float) -> None:
+        """Stand the robot back up where it fell. A simulator reset standing in for an operator."""
+        robot, half = spot.robot, state["heading"] / 2
+        try:
+            robot.set_world_poses(
+                positions=[[x, y, (state["stand_z"] or 0.5) + 0.03]],
+                orientations=[[math.cos(half), 0.0, 0.0, math.sin(half)]],  # WXYZ, upright, facing as before
+            )
+            robot.set_velocities(linear_velocities=[[0.0, 0.0, 0.0]], angular_velocities=[[0.0, 0.0, 0.0]])
+            joints = spot.default_pos.detach().cpu().numpy()
+            robot.set_dof_positions(joints)
+            robot.set_dof_velocities(spot.default_vel.detach().cpu().numpy())
+            robot.set_dof_position_targets(joints)
+            # The policy feeds its previous action back in. Clear it, or it starts from the tumble.
+            spot._previous_action = torch.zeros_like(spot._previous_action)
+            spot._current_action = torch.zeros_like(spot._current_action)
+            spot._policy_counter = 0
+        except Exception as error:  # noqa: BLE001 - reported in the results, so a failed reset is visible
+            state["recover_error"] = f"{type(error).__name__}: {error}"[:300]
+        quiet()
+        if memory:
+            memory.forget_recent()
+        state["tries"] += 1
+        state["phase"], state["phase_until"] = "settle", t + RECOVER_SETTLE_S
+        picked_up.append(t)
+        events.append({"t_s": round(t, 3), "event": "picked_up", "try": state["tries"]})
+
     def sense_and_react() -> None:
-        """Measure what the robot can sense on itself, then switch reflexes on or off."""
+        """Measure what the robot can sense on itself, detect a fall, then switch reflexes on or off."""
+        t = state["t"]
         pos, quat = spot.robot.get_world_poses()
+        x, y, z = (float(v) for v in pos.numpy()[0])
         w, qx, qy, qz = (float(v) for v in quat.numpy()[0])
         up = 1.0 - 2.0 * (qx * qx + qy * qy)
         heading = math.atan2(2.0 * (w * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
@@ -201,16 +506,58 @@ def walk_smoke(
             "tilt": 1.0 - up,
             "tilt_rate": math.hypot(float(angular[0]), float(angular[1])),
         }
-        sense["now"] = now
-        # Same fall test as the run's verdict. Once down, nothing is recorded and no reflex fires.
-        sense["down"] = sense["down"] or up < FALL_UP_Z or float(pos.numpy()[0][2]) < FALL_HEIGHT_M
+        fallen = up < FALL_UP_Z or z < FALL_HEIGHT_M  # the same fall test as the run's verdict
+        if t >= SETTLE_S + SENSE_GRACE_S:  # the fine log keeps going through a fall and a stand-up
+            sensed_rows.append({
+                "t_s": round(t, 3),
+                "side_speed": round(now["side_speed"], 4),
+                "v_side": round(-math.sin(heading) * float(linear[0]) + math.cos(heading) * float(linear[1]), 4),
+                "v_forward": round(math.cos(heading) * float(linear[0]) + math.sin(heading) * float(linear[1]), 4),
+                "tilt": round(now["tilt"], 4),
+                "tilt_rate": round(now["tilt_rate"], 4),
+                "height": round(z, 4),
+                "cmd_forward": float(state["walk"][0]) if state["phase"] == "walk" else 0.0,
+                "reflex_active": bool(sense["active"]),
+                "pushing": state["pushing"],  # ground truth, for labels only: the robot cannot sense this
+                "down": fallen or sense["down"] or state["phase"] != "walk",
+            })
+        if state["phase"] == "down":
+            still = float(np.linalg.norm(linear)) < RECOVER_STILL_MPS and float(np.linalg.norm(angular)) < RECOVER_STILL_MPS
+            if still or t >= state["phase_until"]:
+                stand_up(t, x, y)
+            return
+        if state["phase"] == "settle":
+            if t < state["phase_until"]:
+                return
+            if fallen and state["tries"] < RECOVER_TRIES:
+                events.append({"t_s": round(t, 3), "event": "stand_up_failed", "try": state["tries"]})
+                stand_up(t, x, y)
+                return
+            if fallen:
+                events.append({"t_s": round(t, 3), "event": "stand_up_gave_up"})
+                sense["down"] = True
+                return
+            state["phase"], state["sense_from"] = "walk", t + SENSE_GRACE_S
+            events.append({"t_s": round(t, 3), "event": "walking_again"})
+            return
         if sense["down"]:
             return
+        if fallen:
+            on_fall(t)
+            return
+        if up > 0.9:
+            state["heading"] = heading
+            if state["stand_z"] is None:
+                state["stand_z"] = z
+        if t < state["sense_from"]:
+            return
+        sense["now"] = now
         for name, value in now.items():
             sense["peak"][name] = max(sense["peak"][name], value)
+        if memory:
+            memory.observe(t, now)
         if not reflexes:
             return
-        t = state["t"]
         for rule in reflexes:
             value = now.get(rule["signal"])
             if value is not None and (value > rule["threshold"] if rule["op"] == ">" else value < rule["threshold"]):
@@ -218,6 +565,10 @@ def walk_smoke(
         active = [index for index, rule in enumerate(reflexes) if t < rule["until"]]
         if active == sense["active"]:
             return
+        for index in active:
+            if index not in sense["active"] and reflexes[index].get("learned"):
+                reflexes[index]["last_fired"] = t
+                events.append({"t_s": round(t, 3), "event": "learned_reflex_fired", "fix": dict(reflexes[index]["set"])})
         if len(active) > len(sense["active"]):
             sense["fired"] += 1
             if sense["first_fired_s"] is None:
@@ -248,18 +599,33 @@ def walk_smoke(
             return
         state["t"] += dt
         sense["step"] += 1
-        if state["t"] >= SETTLE_S + SENSE_GRACE_S and sense["step"] % SENSE_EVERY_STEPS == 0:
+        t = state["t"]
+        if t >= SETTLE_S and sense["step"] % SENSE_EVERY_STEPS == 0:
             sense_and_react()
-        if state["t"] >= SETTLE_S:
+        walking = t >= SETTLE_S and state["phase"] == "walk"
+        if walking:
             sense["cmd_dist"] += float(state["walk"][0]) * dt
             if sense["active"] and not sense["down"]:
                 sense["active_s"] += dt
-        spot.forward(dt, state["walk"] if state["t"] >= SETTLE_S else state["still"])
+        spot.forward(dt, state["walk"] if walking else state["still"])
         # External forces last one physics step, so re-apply on every step of the window.
-        state["pushing"] = push_n > 0 and push_at_s <= state["t"] < push_end_s
-        if state["pushing"] and base.is_physics_tensor_entity_valid():
-            base.apply_forces(push_force)
-            state["push_steps"] += 1
+        # A push that comes while the robot is down or being stood up is not applied, and is reported as such.
+        state["pushing"] = False
+        for index, push in enumerate(pushes):
+            if push["at_s"] <= t < push["at_s"] + push_duration_s:
+                if index and pushes[index - 1]["outcome"] == "pending":
+                    close_push(index - 1, t)
+                if state["phase"] == "walk" and base.is_physics_tensor_entity_valid():
+                    if relative and not push["steps"]:
+                        # `push_dirs` are relative to where the robot is facing when the push starts, so that
+                        # "left" is still the robot's left after a fall and a stand-up have turned it round.
+                        push["heading_deg"] = math.degrees(state["heading"])
+                        push["unit"] = unit(push["dir_deg"] + push["heading_deg"])
+                        push["force"] = (push["force_n"] * push["unit"]).reshape(1, 3)
+                    base.apply_forces(push["force"])
+                    state["pushing"] = True
+                    state["push_steps"] += 1
+                    push["steps"] += 1
 
     callback_id = SimulationManager.register_callback(on_physics_step, IsaacEvents.POST_PHYSICS_STEP)
 
@@ -307,12 +673,15 @@ def walk_smoke(
         )
         draw.rectangle([0, 0, image.width, 44], fill=(0, 0, 0))
         draw.text((14, 8), caption, fill=(255, 255, 255), font=font)
-        if push_n > 0 and push_at_s <= t < push_end_s:
+        shown = push_near(t, push_duration_s)
+        if shown:
             draw.text(
-                (14, 52), f"PUSH {push_n:.0f} N at {push_dir_deg:.0f} deg", fill=(230, 40, 40), font=font
+                (14, 52), f"PUSH {shown['force_n']:.0f} N at {shown['dir_deg']:.0f} deg", fill=(230, 40, 40), font=font
             )
         if fallen:
-            draw.text((14, 90), f"FELL at {fell_at_s:.2f} s", fill=(230, 40, 40), font=font)
+            draw.text((14, 90), f"FELL at {falls[-1]:.2f} s" if falls else "DOWN", fill=(230, 40, 40), font=font)
+        elif picked_up:
+            draw.text((14, 90), f"picked up at {picked_up[-1]:.2f} s (simulator reset)", fill=(240, 200, 60), font=font)
         if video_size is None:
             video_size = (image.width - image.width % 2, image.height - image.height % 2)
         image = image.crop((0, 0, *video_size))
@@ -393,15 +762,16 @@ def walk_smoke(
             logger.value("world/legs", rr.Points3D(link_pos, radii=0.03, colors=[[60, 60, 60]]))
             if strips:
                 logger.value("world/legs/lines", rr.LineStrips3D(strips, radii=0.015, colors=[[60, 60, 60]]))
-            pushing = push_n > 0 and push_at_s <= t < push_end_s
+            now = push_near(t, push_duration_s)
+            pushing = now is not None
             if pushing:
                 logger.value(
                     "world/push",
                     rr.Arrows3D(
                         origins=[pos],
-                        vectors=[push_dir * push_n / 500.0],  # 1 m of arrow per 500 N
+                        vectors=[now["unit"] * now["force_n"] / 500.0],  # 1 m of arrow per 500 N
                         colors=[[230, 40, 40]],
-                        labels=[f"push {push_n:.0f} N"],
+                        labels=[f"push {now['force_n']:.0f} N"],
                     ),
                 )
             elif telemetry["pushing"]:
@@ -415,7 +785,7 @@ def walk_smoke(
                 telemetry["fall_logged"] = True
             logger.scalar("metrics/base_height_m", pos[2])
             logger.scalar("metrics/up_z", up_z)
-            logger.scalar("metrics/push_n", push_n if pushing else 0.0)
+            logger.scalar("metrics/push_n", now["force_n"] if pushing else 0.0)
             if tick:
                 trail.append(pos)
                 if len(trail) > 1:
@@ -426,7 +796,6 @@ def walk_smoke(
     rows = []
     min_height = math.inf
     min_up_z = math.inf
-    fell_at_s = None
     next_log_s = 0.0
     start_xy = None
     peak_push_speed = 0.0  # base velocity along the push direction, in the 1 s after the push starts
@@ -445,15 +814,15 @@ def walk_smoke(
             if start_xy is None:
                 start_xy = (x, y)
             t = state["t"]
-            if push_n > 0 and push_at_s <= t < push_at_s + 1.0:
+            recent = push_near(t, 1.0)
+            if recent:
                 lin_vel = spot.robot.get_velocities()[0].numpy()[0]
-                peak_push_speed = max(peak_push_speed, float(np.dot(lin_vel, push_dir)))
+                peak_push_speed = max(peak_push_speed, float(np.dot(lin_vel, recent["unit"])))
             if t >= SETTLE_S:
                 min_height = min(min_height, z)
                 min_up_z = min(min_up_z, up_z)
-                if fell_at_s is None and (z < FALL_HEIGHT_M or up_z < FALL_UP_Z):
-                    fell_at_s = t
-            log_telemetry(t, (x, y, z), (qx, qy, qz, w), up_z, fell_at_s is not None, t >= next_log_s)
+            down_now = state["phase"] != "walk" or sense["down"]
+            log_telemetry(t, (x, y, z), (qx, qy, qz, w), up_z, down_now, t >= next_log_s)
             if video:
                 ox, oy, oz = CAMERA_OFFSET
                 set_camera_view(eye=[x + ox, y + oy, oz], target=[x, y, 0.4])
@@ -476,7 +845,7 @@ def walk_smoke(
                 if want_video:
                     if rgb is not None and rgb.std() > 1:  # skip blank frames before the first render
                         try:
-                            write_video_frame(rgb, t, fell_at_s is not None)
+                            write_video_frame(rgb, t, down_now)
                         except (OSError, ValueError) as exc:
                             video_error = f"video encoding stopped: {exc}"
                     next_video_s += 1.0 / VIDEO_FPS
@@ -489,7 +858,7 @@ def walk_smoke(
                         "yaw_rad": round(yaw, 4),
                         "up_z": round(up_z, 4),
                         "friction": friction,
-                        "push_n": push_n if push_at_s <= t < push_end_s else 0.0,
+                        "push_n": next((p["force_n"] for p in pushes if p["at_s"] <= t < p["at_s"] + push_duration_s), 0.0),
                         "cmd": [
                             float(state["walk"][0]) if commanding else 0.0,
                             0.0,
@@ -497,7 +866,8 @@ def walk_smoke(
                         ],
                         "sensed": {name: round(value, 4) for name, value in sense["now"].items()},
                         "reflex": list(sense["active"]),
-                        "upright": fell_at_s is None,
+                        "upright": state["phase"] == "walk" and not sense["down"],
+                        "phase": state["phase"],
                     }
                 )
                 next_log_s += LOG_EVERY_S
@@ -513,12 +883,52 @@ def walk_smoke(
         if frames_zip is not None:
             frames_zip.close()
 
-    result = "fall" if fell_at_s is not None else "pass"
+    if pushes:
+        close_push(len(pushes) - 1, state["t"])
+    for push in pushes:  # only the last push is closed above; an earlier one is closed when the next begins
+        if push["outcome"] == "pending":
+            push["outcome"] = "stayed_up" if push["steps"] else "not_applied"
+    outcomes = [push["outcome"] for push in pushes]
+    # The verdict. Without `recover`, any fall fails the run, as before. With `recover`, the run is judged
+    # on the LAST push: earlier falls are what the robot learns from, and are reported, not hidden.
+    if recover and pushes:
+        last = pushes[-1]
+        result = "pass" if last["outcome"] == "stayed_up" else "fall"
+        after = [t for t in falls if t >= last["at_s"]]
+        fell_at_s = None if result == "pass" else (after[0] if after else falls[-1] if falls else state["t"])
+    else:
+        result = "fall" if falls else "pass"
+        fell_at_s = falls[0] if falls else None
+    learned = memory.learned() if memory else None
+    timeline = sorted(events + (memory.events if memory else []), key=lambda event: event["t_s"])
+    summary = {
+        "result": result, "fell_at_s": fell_at_s, "t_s": state["t"],
+        "falls": len(falls), "fall_times": [round(t, 3) for t in falls],
+        "picked_up_times": [round(t, 3) for t in picked_up],
+        "push_times": starts, "push_outcomes": outcomes, "learned_reflex": learned, "events": timeline,
+        "pushes": [
+            {"at_s": p["at_s"], "dir_deg": p["dir_deg"], "force_n": p["force_n"], "outcome": p["outcome"],
+             "frame": "heading" if relative else "world", "heading_deg": round(p["heading_deg"], 2),
+             "world_dir_deg": round(math.degrees(math.atan2(p["unit"][1], p["unit"][0])), 2)}
+            for p in pushes
+        ],
+    }
     with log_path.open("w") as f:
         for row in rows:
             f.write(json.dumps(row) + "\n")
-        f.write(json.dumps({"summary": {"result": result, "fell_at_s": fell_at_s, "t_s": state["t"]}}) + "\n")
+        f.write(json.dumps({"summary": summary}) + "\n")
     run.add_artifact(str(log_path), description="Base pose at 10 Hz, then a summary line")
+    sensed_path = log_path.with_name("walk_sensed.jsonl")
+    sensed_summary = {
+        "fell_at_s": round(falls[0], 3) if falls else None, "fall_times": summary["fall_times"],
+        "picked_up_times": summary["picked_up_times"], "push_times": starts, "result": result,
+        "run_id": str(getattr(run, "scenario_run_id", None) or getattr(run, "id", None) or ""),
+    }
+    with sensed_path.open("w") as f:
+        for row in sensed_rows:
+            f.write(json.dumps(row) + "\n")
+        f.write(json.dumps({"summary": sensed_summary}) + "\n")
+    run.add_artifact(str(sensed_path), description="What the robot sensed at 50 Hz, then a summary line")
     if frames:
         thumbs = [Image.fromarray(f).resize((480, round(480 * f.shape[0] / f.shape[1]))) for f in frames]
         sheet = Image.new("RGB", (480 * len(thumbs), thumbs[0].height))
@@ -553,7 +963,7 @@ def walk_smoke(
             "physics_engine": str(SimulationManager.get_active_physics_engine()),
             "push_n": push_n,
             "push_steps_applied": state["push_steps"],
-            "push_impulse_ns": push_n * state["push_steps"] * PHYSICS_DT,
+            "push_impulse_ns": sum(p["force_n"] * p["steps"] for p in pushes) * PHYSICS_DT,
             "push_peak_speed_mps": peak_push_speed,
             "base_path": base_path,
             "base_mass_kg": base_mass_kg,
@@ -571,6 +981,24 @@ def walk_smoke(
             "peak_side_speed": sense["peak"]["side_speed"],
             "peak_tilt": sense["peak"]["tilt"],
             "peak_tilt_rate": sense["peak"]["tilt_rate"],
+            "recover": recover,
+            "falls": len(falls),
+            "fall_times": "|".join(f"{t:.3f}" for t in falls),
+            "picked_up_times": "|".join(f"{t:.3f}" for t in picked_up),
+            "recover_error": state["recover_error"],
+            "push_times": "|".join(f"{t:g}" for t in starts),
+            "push_outcomes": "|".join(outcomes),
+            "push_dirs": "|".join(f"{p['dir_deg']:g}" for p in pushes),
+            "push_frame": "heading" if relative else "world",
+            "push_world_dirs": "|".join(f"{math.degrees(math.atan2(p['unit'][1], p['unit'][0])):.1f}" for p in pushes),
+            "push_forces": "|".join(f"{p['force_n']:g}" for p in pushes),
+            "learn_candidates": len(memory.candidates) if memory else 0,
+            "learned_reflex": json.dumps(learned) if learned else "",
+            "learned_held": bool(learned and learned["held"]),
+            "normal_side_speed": memory.normal["side_speed"] if memory else -1.0,
+            "normal_tilt": memory.normal["tilt"] if memory else -1.0,
+            "normal_tilt_rate": memory.normal["tilt_rate"] if memory else -1.0,
+            "events": json.dumps(timeline),
             "video_frames": video_frames,
             "video_error": video_error,
             "video_encoder": video_encoder,
@@ -581,7 +1009,11 @@ def walk_smoke(
     run.check("policy initialised and stepped", ready and state["t"] > SETTLE_S)
     if push_n > 0:
         run.check("push applied", state["push_steps"] > 0)
-    run.check("did not fall", fell_at_s is None)
+    if recover and pushes:
+        run.check("stayed up through the last push", result == "pass")
+        run.check("stood back up after each earlier fall", not state["recover_error"] and len(picked_up) >= len(falls) - 1)
+    else:
+        run.check("did not fall", fell_at_s is None)
     if abs(speed_mps) > 0.1:
         expected = sense["cmd_dist"]  # what was actually commanded, which is less if a reflex slowed the robot
         run.check(

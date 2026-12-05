@@ -64,7 +64,9 @@ def _run_stats(folder):
     if not path.is_file():
         return {}
     results = json.loads(path.read_text()).get("results") or {}
-    return {name: results[name] for name in ("distance_x_m", "min_up_z", "fell_at_s", "reflex_fired", "reflex_first_fired_s") if name in results}
+    kept = ("distance_x_m", "min_up_z", "fell_at_s", "reflex_fired", "reflex_first_fired_s",
+            "falls", "fall_times", "picked_up_times", "push_outcomes", "learned_reflex")
+    return {name: results[name] for name in kept if name in results and results[name] not in ("", None)}
 
 
 class Journal:

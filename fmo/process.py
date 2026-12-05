@@ -63,6 +63,8 @@ def verdict(run, summary, case):
         raise ValueError("Invalid forward distance")
     if summary["result"] == "fall":
         return "fall"
+    if run["params"].get("patch_length_m", 0) > 0 and not checks.get("Spot's base entered the slippery strip"):
+        return "timeout"
     return "timeout" if distance < case["task"]["min_distance_m"] else "pass"
 
 

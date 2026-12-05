@@ -6,8 +6,9 @@ from pathlib import Path
 
 from fmo.memory import ADAPTER_KNOBS, DEFAULT_SETTINGS, check_settings, encode_reflexes, settings_for_case
 
+PATCH_PARAMETERS = {"patch_start_x_m": (-60, 60), "patch_length_m": (0, 30), "patch_friction": (0, 2)}
 PARAMETERS = {
-    "low_friction": {"friction": (0.02, 2)},
+    "low_friction": {"friction": (0.02, 2), **PATCH_PARAMETERS},
     "push": {
         "push_n": (0, 5000),
         "push_at_s": (0, 31),
@@ -46,6 +47,12 @@ def scenario_params(case, memory):
         low, high = PARAMETERS[kind][key]
         if not low <= value <= high:
             raise ValueError(f"{key} outside [{low}, {high}]")
+    if params.keys() & PATCH_PARAMETERS.keys() and (
+        not PATCH_PARAMETERS.keys() <= params.keys()
+        or params["patch_length_m"] <= 0
+        or params["patch_friction"] >= params["friction"]
+    ):
+        raise ValueError("A slippery strip needs a start, positive length, and friction below the surrounding floor")
     settings = settings_for_case(memory, case)
     check_settings(settings)
     cap = settings["turn_speed_cap"]
@@ -79,11 +86,12 @@ def capture_case(folder, destination, *, minimum_distance, seed=7):
     if run["scenario"] != "walk_smoke" or not math.isfinite(minimum_distance) or minimum_distance < 0:
         raise ValueError("Expected a walk_smoke run and a nonnegative minimum distance")
     kind = "none"
+    has_patch = params.get("patch_length_m", 0) > 0
     if params.get("push_n", 0):
-        if params.get("friction", 1) != 1:
+        if has_patch or params.get("friction", 1) != 1:
             raise ValueError("The current case contract represents one hazard per run")
         kind = "push"
-    elif params.get("friction", 1) != 1:
+    elif has_patch or params.get("friction", 1) != 1:
         kind = "low_friction"
     task = {"duration_s": params["duration_s"], "min_distance_m": minimum_distance}
     if params.get("turn_rate", 0):
@@ -94,7 +102,10 @@ def capture_case(folder, destination, *, minimum_distance, seed=7):
         "id": Path(destination).stem,
         "seed": seed,
         "task": task,
-        "sabotage": {"type": kind, "params": {k: params[k] for k in PARAMETERS[kind] if k in params}},
+        "sabotage": {
+            "type": kind,
+            "params": {k: params[k] for k in PARAMETERS[kind] if k in params and (has_patch or k not in PATCH_PARAMETERS)},
+        },
         "origin_run": run["scenario_run_id"],
     }
     _, summary = recording(folder)

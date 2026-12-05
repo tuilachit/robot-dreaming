@@ -20,7 +20,12 @@ def variations(case, count, seed):
         child["id"] = f"{case['id']}-dream-{seed}-{i + 1:02}"
         kind = child["sabotage"]["type"]
         params = child["sabotage"]["params"]
-        if kind == "low_friction":
+        if kind == "low_friction" and params.get("patch_length_m", 0) > 0:
+            grip = params["patch_friction"]
+            params["patch_friction"] = rng.uniform(grip * 0.5, min(params["friction"], grip * 1.5))
+            if params["patch_friction"] >= params["friction"]:
+                params["patch_friction"] = grip
+        elif kind == "low_friction":
             params["friction"] = round(
                 rng.uniform(max(0.02, params["friction"] * 0.5), min(2, params["friction"] * 1.5)), 5
             )

@@ -1,0 +1,9 @@
+{
+  "version": 0,
+  "settings": {
+    "max_speed": 1.0,
+    "turn_speed_cap": 1.0
+  },
+  "rules": [],
+  "head": null
+}

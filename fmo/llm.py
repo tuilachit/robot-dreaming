@@ -8,7 +8,7 @@ import os
 import urllib.request
 from pathlib import Path
 
-DEFAULT_MODEL = "gpt-5"  # Not checked against the API yet. Override with OPENAI_MODEL.
+DEFAULT_MODEL = "gpt-6.2-astra"  # Override with OPENAI_MODEL.
 
 
 def _load_env(path=".env"):

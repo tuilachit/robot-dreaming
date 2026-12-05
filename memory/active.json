@@ -2,11 +2,7 @@
   "version": 0,
   "settings": {
     "max_speed": 1.0,
-    "turn_speed_cap": 1.0,
-    "replan_interval_s": 1.0,
-    "obstacle_margin_m": 0.5,
-    "low_friction_speed": 1.0,
-    "settle_after_push_s": 0.0
+    "turn_speed_cap": 1.0
   },
   "rules": [],
   "head": null

@@ -1,90 +1,119 @@
 # Shared shapes
 
 These are the few things that more than one person's code depends on. Everything
-else is yours to design. All shapes here are proposed until the first real run:
-change them when you need to, but post in the team chat first and update this
-file in the same commit.
+else is yours to design. Change a shape when you need to, but post in the team
+chat first and update this file in the same commit.
+
+Updated to match the `walk_smoke` scenario on the `sim/walk-smoke` branch: the
+robot is Spot, the sabotages that exist are low friction and a push, and one
+run takes about 5 minutes.
 
 ## 1. Case file
 
-Written by Roy. Read by the simulation, to rerun a failure exactly.
+Written by Roy. Read by `run_case`, to rerun a failure exactly.
 Lives in `cases/case_NNN.json`.
 
-    {"schema": 1, "id": "case_007", "robot": "h1", "seed": 7,
-     "task": {"start": [0, 0], "goal": [6, 0], "timeout_s": 30},
-     "sabotage": {"type": "slope", "t_s": 2.0, "params": {"slope_deg": 12}},
-     "failure": {"kind": "fall", "t_s": 4.1}, "origin_run": "run_abc"}
+    {"schema": 1, "id": "case_001", "robot": "spot", "seed": 7,
+     "task": {"duration_s": 5.0, "min_distance_m": 1.0},
+     "sabotage": {"type": "low_friction", "params": {"friction": 0.1}},
+     "failure": {"kind": "fall", "t_s": 3.2}, "origin_run": "<antioch run id>"}
 
-Sabotage types: `obstacle_drop`, `low_friction`, `push`, `sharp_turn`, `slope`.
-Failure kinds: `fall`, `collision`, `timeout`.
+- `task.duration_s`: walking time after the 1 s settle.
+- `task.min_distance_m`: how far forward the robot must get in that time. This
+  is what stops "always walk very slowly" from passing every case.
+- `sabotage.type`: `low_friction`, `push`, or `none`. `params` use the
+  scenario's own names: `friction`, or `push_n`, `push_at_s`,
+  `push_duration_s` and `push_dir_deg`.
+- `failure.kind`: `fall` or `timeout`. It is `null` for a case that passes at
+  the default settings.
+
+Keep one `none` case: a plain walk on normal ground that must always pass. It
+is the check that a fix has not made the robot slow everywhere.
+
+Not built in the simulation yet: `slope`, `obstacle_drop`, `sharp_turn`, a goal
+position and collisions.
 
 ## 2. Memory file
 
-Written by Luke. Read by the simulation's command layer at the start of each run.
-Lives in `memory/active.json`. The committed file holds the defaults.
+Written by Luke. Lives in `memory/active.json`. The committed file holds the
+defaults.
 
-    {"version": 4,
-     "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0,
-                  "replan_interval_s": 1.0, "obstacle_margin_m": 0.5,
-                  "low_friction_speed": 1.0, "settle_after_push_s": 0.0},
-     "rules": [{"id": "R001", "when": {"signal": "friction", "below": 0.4},
-                "set": {"max_speed": 0.4}, "from_lessons": ["L003"]}],
+    {"version": 2,
+     "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0},
+     "rules": [{"id": "R001", "when": {"signal": "friction", "below": 0.5},
+                "set": {"max_speed": 0.4}, "from_lessons": ["L001"]}],
      "head": null}
 
-A rule's `set` overrides `settings` while its `when` condition is true. `when`
-has a `signal`, which is one of the sensed fields in the run log, and exactly one
-of `below` or `above`. `head` is the path to the small network's weights, or
-null.
+- Settings are only what the simulation can act on today: `max_speed` becomes
+  the scenario's `speed_mps`, and `turn_speed_cap` caps `turn_rate`.
+- A rule's `set` overrides `settings` while its `when` condition is true. `when`
+  has a `signal` (`friction`, `push_n`, `speed_mps` or `turn_rate`) and exactly
+  one of `below` or `above`.
+- `head` is the path to the small network's weights, or null.
 
-The command layer should not parse this file itself. Call
-`fmo.memory.load_active()` once, then `fmo.memory.effective_settings(memory,
-signals)` each step with the current sensed values. It returns the settings to
-use right now, with the rules already applied.
+Do not parse this file yourself. Use `fmo.memory`:
+
+- Today: `settings_for_case(memory, case)` returns the settings to run a case
+  with. It matches rules against the conditions the case sets up, before the
+  run. This is a stand-in for sensing, and is labelled as one.
+- Once the simulation has a command layer: call `effective_settings(memory,
+  signals)` each step with live sensed values.
 
 ## 3. Run log
 
-Written by the simulation. Read by Roy.
-Lives in `outputs/<run_id>/log.jsonl`, one line per time step:
+Written by the simulation. Read by Roy. One JSON line every 0.1 s in
+`walk_smoke.jsonl`:
 
-    {"t_s": 3.2, "pos": [1.4, 0.0, 0.9], "slope_deg": 12.0, "friction": 0.8,
-     "obstacle_dist_m": 2.1, "speed_mps": 1.0, "turn_rate": 0.0, "push_n": 0.0,
-     "cmd": [1.0, 0.0, 0.0], "upright": true}
+    {"t_s": 3.016, "pos": [1.807, 0.0554, 0.5157], "yaw_rad": 0.0381,
+     "up_z": 1.0, "friction": 1.0, "push_n": 0.0, "cmd": [1.0, 0.0, 0.0],
+     "upright": true}
 
-Plus `outputs/<run_id>/summary.json`:
+The last line is the summary:
 
-    {"run_id": "run_abc", "case_id": "case_007", "memory_version": 4,
-     "result": "fall", "t_s": 4.1}
+    {"summary": {"result": "pass", "fell_at_s": null, "t_s": 5.996}}
 
-`result` is one of `pass`, `fall`, `collision`, `timeout`.
+The scenario's results also give `distance_x_m`, which `run_case` needs for the
+distance check. Download a run with `uv run antioch scenario download RUN_ID`.
 
 ## 4. Training-data table
 
 Written by Roy. Read by Luke. Lives in `data/`, one row per time step.
 
 - `case_id`, `run_id`, `t_s`
-- Sensed: `slope_deg`, `friction`, `obstacle_dist_m`, `speed_mps`, `turn_rate`,
-  `push_n`
+- Sensed: `friction`, `push_n`, and `speed_mps` and `turn_rate`, which Roy
+  derives from the change in `pos` and `yaw_rad` between log lines
 - Command: `cmd_forward`, `cmd_side`, `cmd_turn`
-- Outcome: `fell_within_1s` (0 or 1), `run_result`
+- Outcome: `fell_within_1s` (0 or 1), `run_result` (`pass`, `fall` or
+  `timeout`)
+
+`up_z` and base height (`pos[2]`) are worth keeping as extra columns: they are
+the earliest signs of a fall.
 
 ## 5. Running a case
 
 Written by Roy. Called by Luke's verify gate.
 
-    run_case(case, memory) -> {"result": "pass" | "fall" | "collision" | "timeout",
+    run_case(case, memory) -> {"result": "pass" | "fall" | "timeout",
                                "t_s": float, "log_path": str}
 
-`case` is a case file as a dict. `memory` is a dict in the memory-file shape,
-not a path: the verify gate tests a candidate before it is published, so the
-candidate is not on disk yet. If the simulation needs a file, `run_case` writes
-a temporary one.
+- `case` is a case file as a dict. `memory` is a dict in the memory-file shape,
+  not a path: the gate tests a candidate before it is published.
+- Get the settings with `fmo.memory.settings_for_case(memory, case)`, then run
+  `walk_smoke` with `speed_mps` set to `max_speed`, plus the case's sabotage
+  parameters and `duration_s`.
+- `result` is `fall` if the run's summary says so, `timeout` if `distance_x_m`
+  is below the case's `min_distance_m`, and `pass` otherwise.
+- It must be safe to call from three threads at once. The gate runs cases in
+  parallel because each run takes about 5 minutes.
 
 ## 6. The scenario
 
-Written by the simulation pair. Called by `run_case`.
+Written by the simulation pair. Called by `run_case`. See `docs/walk-smoke.md`
+on the `sim/walk-smoke` branch.
 
-    walk_to_goal(run, robot="h1", case="", memory="memory/active.json",
-                 render=False, seed=7)
+    uv run antioch scenario run walk_smoke --no-stream \
+        --set speed_mps=1.0 --set friction=0.1 --set duration_s=5
 
-It is tagged `fmo` and reports three checks: `reached goal`, `did not fall`,
-`no collision`.
+Parameters: `speed_mps`, `turn_rate`, `duration_s`, `friction`, `push_n`,
+`push_at_s`, `push_duration_s`, `push_dir_deg`. Speed and turn rate are fixed
+for the whole run. The scenario does not read `memory/active.json`.

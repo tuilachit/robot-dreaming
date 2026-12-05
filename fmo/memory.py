@@ -10,28 +10,22 @@ from pathlib import Path
 
 MEMORY_DIR = Path("memory")
 
-# Allowed range for each setting. The ranges are first guesses: tighten them once
-# the real robot's limits are known.
+# Allowed range for each setting. Only settings the simulation can act on are
+# listed: `walk_smoke` takes a forward speed and a turn rate, fixed for one run.
+# Add a setting here when the simulation gains a way to use it.
 KNOBS = {
     "max_speed": (0.1, 2.0),
     "turn_speed_cap": (0.1, 2.0),
-    "replan_interval_s": (0.1, 5.0),
-    "obstacle_margin_m": (0.1, 2.0),
-    "low_friction_speed": (0.1, 2.0),
-    "settle_after_push_s": (0.0, 5.0),
 }
 
 DEFAULT_SETTINGS = {
     "max_speed": 1.0,
     "turn_speed_cap": 1.0,
-    "replan_interval_s": 1.0,
-    "obstacle_margin_m": 0.5,
-    "low_friction_speed": 1.0,
-    "settle_after_push_s": 0.0,
 }
 
-# Sensed fields a rule may test. These match the run log in CONTRACTS.md.
-SIGNALS = ("slope_deg", "friction", "obstacle_dist_m", "speed_mps", "turn_rate", "push_n")
+# Conditions a rule may test. `friction` and `push_n` are in the run log.
+# `speed_mps` and `turn_rate` are derived from it in the training-data table.
+SIGNALS = ("friction", "push_n", "speed_mps", "turn_rate")
 
 
 def _read(path, default):
@@ -101,11 +95,38 @@ def effective_settings(memory, signals):
     return settings
 
 
+def case_signals(case):
+    """The conditions a case sets up, read from its sabotage parameters."""
+    params = case.get("sabotage", {}).get("params", {})
+    return {"friction": params.get("friction", 1.0), "push_n": params.get("push_n", 0.0)}
+
+
+def settings_for_case(memory, case):
+    """Settings to run a case with, with rules resolved BEFORE the run.
+
+    STAND-IN FOR SENSING: the simulation has no command layer yet, so a rule
+    cannot react during a run. Until it can, rules are matched against the
+    conditions the case is known to set up. Replace this with
+    `effective_settings` on live sensed values once the command layer exists.
+    """
+    return effective_settings(memory, case_signals(case))
+
+
 def with_lesson(memory, lesson):
-    """A copy of memory with the lesson's settings applied. Nothing is published."""
+    """A copy of memory with the lesson applied. Nothing is published.
+
+    A lesson with no `when` changes a setting everywhere. A lesson with a `when`
+    is added as a rule, so it changes the setting only while the condition holds.
+    """
     check_settings(lesson["set"])
     candidate = copy.deepcopy(memory)
-    candidate["settings"].update(lesson["set"])
+    if lesson.get("when"):
+        rule = {"id": "R" + lesson.get("id", "L000"), "when": lesson["when"], "set": lesson["set"],
+                "from_lessons": [lesson.get("id", "L000")]}
+        check_rule(rule)
+        candidate.setdefault("rules", []).append(rule)
+    else:
+        candidate["settings"].update(lesson["set"])
     return candidate
 
 

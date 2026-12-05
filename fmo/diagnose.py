@@ -9,14 +9,18 @@ import json
 from pathlib import Path
 
 from fmo import llm
-from fmo.memory import KNOBS, SIGNALS, check_settings
+from fmo.memory import KNOBS, SIGNALS, case_signals, check_rule, check_settings
 
 NUMERIC = (*SIGNALS, "t_s", "cmd_forward", "cmd_side", "cmd_turn", "fell_within_1s")
 
-SYSTEM = """You diagnose why a walking robot failed a run in simulation.
-The robot's low-level walking policy is fixed. You can only change the settings
+SYSTEM = """You diagnose why a four-legged walking robot (Spot) failed a run in simulation.
+A run passes if the robot does not fall and covers the case's minimum distance in
+the time given; too slow ends in "timeout". The low-level walking policy is fixed. You can only change the settings
 listed under "settings you may change", each within its range.
 Reply with a JSON object: {"set": {"<setting>": <number>, ...}, "why": "<one sentence>"}.
+By default a change applies everywhere. To apply it only in the hazard, add
+"when": {"signal": "<signal>", "below": <number>} or {"signal": "<signal>", "above": <number>}.
+Use "when" if a change everywhere would break, or has broken, older cases.
 Change as few settings as you can. Each entry under "already tried" says what
 happened when that change was tested. Use those results to choose the direction
 and size of your next change, and do not repeat one."""
@@ -68,7 +72,7 @@ def _outcome(lesson):
         result = f"fixed this case but broke older cases {verified['broke']}"
     else:
         result = "was not allowed"
-    return {"set": lesson["set"], "result": result}
+    return {"set": lesson["set"], "when": lesson.get("when"), "result": result}
 
 
 def _with_model(case, summary, memory, tried):
@@ -79,12 +83,17 @@ def _with_model(case, summary, memory, tried):
             "current_settings": memory["settings"],
             "current_rules": memory.get("rules", []),
             "settings you may change": {name: {"min": low, "max": high} for name, (low, high) in KNOBS.items()},
+            "signals a 'when' may test": list(SIGNALS),
+            "conditions this case sets up": case_signals(case),
             "already tried": [_outcome(lesson) for lesson in tried],
         },
         indent=1,
     )
     reply = llm.ask_json(SYSTEM, user)
-    return {"set": reply["set"], "why": str(reply.get("why", "")), "by": "openai"}
+    lesson = {"set": reply["set"], "why": str(reply.get("why", "")), "by": "openai"}
+    if reply.get("when"):
+        lesson["when"] = reply["when"]
+    return lesson
 
 
 def _offline(case, memory, tried):
@@ -96,21 +105,20 @@ def _offline(case, memory, tried):
     kind = case["failure"]["kind"]
     if kind == "timeout":
         change = {"max_speed": min(KNOBS["max_speed"][1], settings["max_speed"] * 1.5)}
-    elif sabotage == "low_friction":
-        change = {"low_friction_speed": max(0.1, settings["low_friction_speed"] / 2)}
-    elif sabotage == "push":
-        change = {"settle_after_push_s": min(5.0, settings["settle_after_push_s"] + 1.0)}
-    elif sabotage == "obstacle_drop":
-        if settings["replan_interval_s"] > 0.25:
-            change = {"replan_interval_s": max(0.1, settings["replan_interval_s"] / 2)}
-        else:
-            change = {"obstacle_margin_m": min(2.0, settings["obstacle_margin_m"] + 0.25)}
     elif sabotage == "sharp_turn":
-        change = {"turn_speed_cap": max(0.1, settings["turn_speed_cap"] / 2)}
+        change = {"turn_speed_cap": max(KNOBS["turn_speed_cap"][0], settings["turn_speed_cap"] / 2)}
     else:
-        change = {"max_speed": max(0.1, settings["max_speed"] / 2)}
+        change = {"max_speed": max(KNOBS["max_speed"][0], settings["max_speed"] / 2)}
     change = {name: round(value, 3) for name, value in change.items()}
-    return {"set": change, "why": f"Offline heuristic for {sabotage} then {kind}", "by": "offline-fallback"}
+    lesson = {"set": change, "why": f"Offline heuristic for {sabotage} then {kind}", "by": "offline-fallback"}
+    broke_others = any(tried_lesson.get("verified", {}).get("broke") for tried_lesson in tried)
+    signals = case_signals(case)
+    if broke_others and sabotage == "low_friction":
+        # A change everywhere broke an older case, so retry the first change only on low friction.
+        lesson = {**lesson, "set": tried[0]["set"], "when": {"signal": "friction", "below": round((signals["friction"] + 1) / 2, 3)}}
+    elif broke_others and sabotage == "push":
+        lesson = {**lesson, "set": tried[0]["set"], "when": {"signal": "push_n", "above": round(signals["push_n"] / 2, 3)}}
+    return lesson
 
 
 def propose_lesson(case, rows, memory, tried=(), use_model=None):
@@ -119,5 +127,7 @@ def propose_lesson(case, rows, memory, tried=(), use_model=None):
         use_model = llm.has_key()
     lesson = _with_model(case, summarise(rows, case["id"]), memory, tried) if use_model else _offline(case, memory, tried)
     check_settings(lesson["set"])
+    if lesson.get("when"):
+        check_rule({"when": lesson["when"], "set": lesson["set"]})
     lesson["source_case"] = case["id"]
     return lesson

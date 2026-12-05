@@ -14,6 +14,7 @@ SYSTEM = """You turn one-off fixes for a walking robot into general rules.
 Each lesson changed a setting everywhere to fix one failed case. Replace the
 lessons with rules that change a setting only when a sensed signal crosses a
 threshold. Merge lessons that describe the same hazard into one rule.
+A rule must not slow the robot in conditions where the lesson is not needed.
 Reply with a JSON object: {"rules": [{"when": {"signal": "<signal>", "below": <number>}
 or {"signal": "<signal>", "above": <number>}, "set": {"<setting>": <number>},
 "from_lessons": ["<lesson id>", ...]}]}.
@@ -21,10 +22,8 @@ Use only the signals and settings you are given."""
 
 # FALLBACK, NOT THE MODEL: which signal marks each sabotage, and which way it moves.
 OFFLINE_SIGNALS = {
-    "slope": ("slope_deg", "above", lambda params: params.get("slope_deg", 10) / 2),
     "low_friction": ("friction", "below", lambda params: (params.get("friction", 0.3) + 1.0) / 2),
-    "push": ("push_n", "above", lambda params: params.get("force_n", 100) / 2),
-    "obstacle_drop": ("obstacle_dist_m", "below", lambda params: 3.0),
+    "push": ("push_n", "above", lambda params: params.get("push_n", 100) / 2),
     "sharp_turn": ("turn_rate", "above", lambda params: 0.5),
 }
 

@@ -9,44 +9,54 @@ import json
 import pytest
 
 from fmo import loop, report
+from fmo import verify as gate
 from fmo.diagnose import propose_lesson, summarise
-from fmo.memory import DEFAULT_SETTINGS, check_rule, check_settings, effective_settings, load_active
+from fmo.memory import (
+    DEFAULT_SETTINGS,
+    check_rule,
+    check_settings,
+    effective_settings,
+    load_active,
+    settings_for_case,
+)
 
-SLOPE = {
-    "schema": 1, "id": "case_001", "robot": "h1", "seed": 7,
-    "task": {"start": [0, 0], "goal": [6, 0], "timeout_s": 30},
-    "sabotage": {"type": "slope", "t_s": 2.0, "params": {"slope_deg": 12}},
-    "failure": {"kind": "fall", "t_s": 4.1}, "origin_run": "run_a",
+PLAIN = {
+    "schema": 1, "id": "case_000", "robot": "spot", "seed": 7,
+    "task": {"duration_s": 5.0, "min_distance_m": 3.0},
+    "sabotage": {"type": "none", "params": {}},
+    "failure": None, "origin_run": "run_0",
 }
-LONG_FLAT = {
-    "schema": 1, "id": "case_002", "robot": "h1", "seed": 7,
-    "task": {"start": [0, 0], "goal": [20, 0], "timeout_s": 30},
-    "sabotage": {"type": "push", "t_s": 5.0, "params": {"force_n": 10}},
-    "failure": {"kind": "timeout", "t_s": 30.0}, "origin_run": "run_b",
+ICE = {
+    "schema": 1, "id": "case_001", "robot": "spot", "seed": 7,
+    "task": {"duration_s": 5.0, "min_distance_m": 1.0},
+    "sabotage": {"type": "low_friction", "params": {"friction": 0.1}},
+    "failure": {"kind": "fall", "t_s": 3.2}, "origin_run": "run_a",
 }
 ROWS = [
-    {"case_id": "case_001", "run_id": "run_a", "t_s": t / 10, "slope_deg": 12.0, "friction": 0.8,
-     "obstacle_dist_m": 9.0, "speed_mps": 1.0, "turn_rate": 0.0, "push_n": 0.0, "cmd_forward": 1.0,
-     "cmd_side": 0.0, "cmd_turn": 0.0, "fell_within_1s": float(t >= 31), "run_result": "fall"}
-    for t in range(20, 42)
+    {"case_id": "case_001", "run_id": "run_a", "t_s": t / 10, "friction": 0.1, "push_n": 0.0,
+     "speed_mps": 1.0, "turn_rate": 0.0, "cmd_forward": 1.0, "cmd_side": 0.0, "cmd_turn": 0.0,
+     "fell_within_1s": float(t >= 22), "run_result": "fall"}
+    for t in range(10, 33)
 ]
 
 
 def stub_run_case(case, memory):
-    signals = {"slope_deg": case["sabotage"]["params"].get("slope_deg", 0.0), "friction": 0.8, "push_n": 0.0}
-    speed = effective_settings(memory, signals)["max_speed"]
-    distance = case["task"]["goal"][0] - case["task"]["start"][0]
-    if signals["slope_deg"] > 6 and speed > 0.5:
+    stub_run_case.calls.append(case["id"])
+    speed = settings_for_case(memory, case)["max_speed"]
+    friction = case["sabotage"]["params"].get("friction", 1.0)
+    distance = speed * case["task"]["duration_s"]
+    if friction < 0.3 and speed > 0.5:
         result = "fall"
-    elif distance / speed > case["task"]["timeout_s"]:
+    elif distance < case["task"]["min_distance_m"]:
         result = "timeout"
     else:
         result = "pass"
-    return {"result": result, "t_s": distance / speed, "log_path": ""}
+    return {"result": result, "t_s": case["task"]["duration_s"], "log_path": ""}
 
 
 @pytest.fixture
 def memory_dir(tmp_path):
+    stub_run_case.calls = []
     (tmp_path / "active.json").write_text(
         json.dumps({"version": 0, "settings": DEFAULT_SETTINGS, "rules": [], "head": None})
     )
@@ -65,46 +75,68 @@ def test_settings_and_rules_are_checked():
 
 def test_rule_overrides_setting_only_when_it_applies():
     memory = {"settings": dict(DEFAULT_SETTINGS), "rules": [
-        {"when": {"signal": "slope_deg", "above": 6}, "set": {"max_speed": 0.5}}]}
-    assert effective_settings(memory, {"slope_deg": 12})["max_speed"] == 0.5
-    assert effective_settings(memory, {"slope_deg": 0})["max_speed"] == 1.0
+        {"when": {"signal": "friction", "below": 0.5}, "set": {"max_speed": 0.5}}]}
+    assert effective_settings(memory, {"friction": 0.1})["max_speed"] == 0.5
+    assert effective_settings(memory, {"friction": 1.0})["max_speed"] == 1.0
+    assert settings_for_case(memory, ICE)["max_speed"] == 0.5
+    assert settings_for_case(memory, PLAIN)["max_speed"] == 1.0
 
 
 def test_summary_covers_the_last_seconds():
     summary = summarise(ROWS, "case_001")
     assert summary["run_result"] == "fall"
-    assert summary["slope_deg"]["mean"] == 12.0
+    assert summary["friction"]["mean"] == 0.1
 
 
 def test_offline_lesson_is_labelled():
-    lesson = propose_lesson(SLOPE, ROWS, load_active("does-not-exist"), use_model=False)
+    lesson = propose_lesson(ICE, ROWS, load_active("does-not-exist"), use_model=False)
     assert lesson["by"] == "offline-fallback"
     assert lesson["set"] == {"max_speed": 0.5}
 
 
 def test_lesson_is_published_after_the_gate_passes(memory_dir):
-    outcome = loop.fix_failure(SLOPE, ROWS, [SLOPE], stub_run_case, memory_dir, use_model=False)
+    outcome = loop.fix_failure(ICE, ROWS, [ICE], stub_run_case, memory_dir, use_model=False)
     assert outcome["ok"]
     assert outcome["lesson"]["verified"]["broke"] == []
     assert load_active(memory_dir)["version"] == 1
-    assert stub_run_case(SLOPE, load_active(memory_dir))["result"] == "pass"
+    assert stub_run_case(ICE, load_active(memory_dir))["result"] == "pass"
+
+
+def test_known_results_are_not_rerun(memory_dir):
+    loop.fix_failure(ICE, ROWS, [ICE], stub_run_case, memory_dir, use_model=False)
+    assert stub_run_case.calls == ["case_001"]  # one run: the candidate. The failure itself was known.
+    stub_run_case.calls = []
+    results = gate.baseline(load_active(memory_dir), [ICE, PLAIN], stub_run_case, memory_dir)
+    assert stub_run_case.calls == ["case_000"]  # case_001 at v1 comes from the scoreboard
+    assert results == {"case_001": "pass", "case_000": "timeout"}
 
 
 def test_gate_rejects_a_lesson_that_breaks_an_older_case(memory_dir):
-    outcome = loop.fix_failure(SLOPE, ROWS, [SLOPE, LONG_FLAT], stub_run_case, memory_dir, use_model=False)
+    outcome = loop.fix_failure(ICE, ROWS, [PLAIN, ICE], stub_run_case, memory_dir, use_model=False, max_tries=1)
     assert not outcome["ok"]
-    assert outcome["rejected"][0]["verified"]["broke"] == ["case_002"]
+    assert outcome["rejected"][0]["verified"]["broke"] == ["case_000"]
     assert load_active(memory_dir)["version"] == 0
 
 
+def test_a_rejected_blanket_fix_is_retried_as_a_conditional_one(memory_dir):
+    outcome = loop.fix_failure(ICE, ROWS, [PLAIN, ICE], stub_run_case, memory_dir, use_model=False)
+    assert outcome["ok"]
+    assert outcome["lesson"]["when"] == {"signal": "friction", "below": 0.55}
+    memory = load_active(memory_dir)
+    assert memory["settings"]["max_speed"] == 1.0 and len(memory["rules"]) == 1
+    assert stub_run_case(ICE, memory)["result"] == "pass"
+    assert stub_run_case(PLAIN, memory)["result"] == "pass"
+    assert loop.consolidate([PLAIN, ICE], stub_run_case, memory_dir, use_model=False)["reason"] == "no lessons to consolidate"
+
+
 def test_rules_keep_the_fix_without_slowing_other_cases(memory_dir):
-    loop.fix_failure(SLOPE, ROWS, [SLOPE], stub_run_case, memory_dir, use_model=False)
-    assert stub_run_case(LONG_FLAT, load_active(memory_dir))["result"] == "timeout"
-    outcome = loop.consolidate([SLOPE, LONG_FLAT], stub_run_case, memory_dir, use_model=False)
+    loop.fix_failure(ICE, ROWS, [ICE], stub_run_case, memory_dir, use_model=False)
+    assert stub_run_case(PLAIN, load_active(memory_dir))["result"] == "timeout"
+    outcome = loop.consolidate([PLAIN, ICE], stub_run_case, memory_dir, use_model=False)
     assert outcome["ok"]
     memory = load_active(memory_dir)
     assert memory["version"] == 2 and memory["settings"]["max_speed"] == 1.0
-    assert stub_run_case(SLOPE, memory)["result"] == "pass"
-    assert stub_run_case(LONG_FLAT, memory)["result"] == "pass"
+    assert stub_run_case(ICE, memory)["result"] == "pass"
+    assert stub_run_case(PLAIN, memory)["result"] == "pass"
     board = report.render(memory_dir)
     assert "| case_001 | pass | pass |" in board and "2/2" in board

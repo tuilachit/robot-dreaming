@@ -278,3 +278,25 @@ def test_dream_on_a_sensed_rule_puts_the_threshold_in_the_measured_gap(tmp_path)
     assert [event["kind"] for event in Journal(tmp_path).read()][-2:] == ["dream", "publish"]
     with pytest.raises(ValueError, match="sharpen_sensed"):
         sharpen("R1", push, [600.0], [plain, push], run_case, tmp_path)
+
+
+def test_apply_lessons_publishes_a_rule_and_lifts_a_cap_in_one_gated_step(tmp_path):
+    from fmo import loop
+    from fmo.memory import load_active, publish, reflexes, settings_for_case
+
+    publish({"version": 0, "settings": {"max_speed": 0.7, "turn_speed_cap": 1.0}, "rules": [], "head": None}, tmp_path)
+    base = {"schema": 1, "robot": "spot", "seed": 0, "task": {"duration_s": 5.0, "min_distance_m": 1.0}, "origin_run": "t"}
+    plain = {**base, "id": "case_plain", "sabotage": {"type": "none", "params": {}}, "failure": None}
+    push = {**base, "id": "case_push", "sabotage": {"type": "push", "params": {"push_n": 1000.0}}, "failure": {"kind": "fall", "t_s": 3.4}}
+
+    def run_case(case, memory):
+        ok = case["sabotage"]["type"] == "none" or bool(reflexes(memory))
+        assert settings_for_case(memory, case)["adapt_gain"] == 1.0  # a sensed rule is never applied before the run
+        return {"result": "pass" if ok else "fall", "t_s": 5.0, "log_path": ""}
+
+    out = loop.apply_lessons(push, [
+        {"set": {"adapt_gain": 1.2}, "when": {"signal": "side_speed", "above": 0.6}, "by": "sensing-search", "why": "x"},
+        {"set": {"max_speed": 1.0}, "by": "sensing-search", "why": "y"},
+    ], [plain, push], run_case, tmp_path)
+    memory = load_active(tmp_path)
+    assert out["ok"] and memory["settings"]["max_speed"] == 1.0 and memory["rules"][0]["when"]["above"] == 0.6

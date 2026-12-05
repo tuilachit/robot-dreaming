@@ -28,16 +28,20 @@ def _features(friction, push_n, speed):
 
 def record_runs(run_case, path="data/runs.jsonl"):
     """Wrap `run_case` so that every run it makes is saved as a training row."""
-    from fmo.memory import case_signals, settings_for_case
+    from fmo.memory import ADAPTER_KNOBS, DEFAULT_SETTINGS, case_signals, reflexes, settings_for_case
 
     path = Path(path)
 
     def recording(case, memory):
         outcome = run_case(case, memory)
+        settings = settings_for_case(memory, case)
+        # Speed and conditions must fully describe the run. Skip runs changed by an adapter or an in-run rule.
+        if reflexes(memory) or any(settings[name] != DEFAULT_SETTINGS[name] for name in ADAPTER_KNOBS):
+            return outcome
         signals = case_signals(case)
         row = {
             "case_id": case["id"], "friction": signals["friction"], "push_n": signals["push_n"],
-            "speed_mps": settings_for_case(memory, case)["max_speed"],
+            "speed_mps": settings["max_speed"],
             "result": outcome["result"], "fell": int(outcome["result"] == "fall"),
         }
         path.parent.mkdir(parents=True, exist_ok=True)

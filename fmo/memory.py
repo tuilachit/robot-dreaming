@@ -46,7 +46,14 @@ KNOB_HELP = {
 
 # Conditions a rule may test. `friction` and `push_n` are in the run log.
 # `speed_mps` and `turn_rate` are derived from it in the training-data table.
-SIGNALS = ("friction", "push_n", "speed_mps", "turn_rate")
+# Signals the robot measures on itself while it walks. A rule on one of these reacts DURING a run.
+SENSED = ("side_speed", "tilt", "tilt_rate")
+SENSED_HELP = {
+    "side_speed": "sideways speed of the body, m/s (absolute value)",
+    "tilt": "how far the body leans from upright: 0 is upright, 1 is on its side",
+    "tilt_rate": "how fast the body is tipping, rad/s",
+}
+SIGNALS = ("friction", "push_n", "speed_mps", "turn_rate", *SENSED)
 
 
 def _read(path, default):
@@ -116,6 +123,25 @@ def effective_settings(memory, signals):
     return settings
 
 
+def reflexes(memory):
+    """The rules that test a sensed signal. The simulation applies these during the run."""
+    return [rule for rule in memory.get("rules", []) if rule["when"]["signal"] in SENSED]
+
+
+def encode_reflexes(memory):
+    """Sensed rules as one string for the scenario's `reflex` parameter.
+
+    Format: `signal>threshold:setting=value;setting=value|signal<threshold:...`.
+    It has no commas, because a comma in a scenario parameter means "run a grid".
+    """
+    parts = []
+    for rule in reflexes(memory):
+        when = rule["when"]
+        test = f"{when['signal']}<{when['below']:g}" if "below" in when else f"{when['signal']}>{when['above']:g}"
+        parts.append(test + ":" + ";".join(f"{name}={value:g}" for name, value in sorted(rule["set"].items())))
+    return "|".join(parts)
+
+
 def case_signals(case):
     """The conditions a case sets up, read from its sabotage parameters."""
     params = case.get("sabotage", {}).get("params", {})
@@ -123,12 +149,13 @@ def case_signals(case):
 
 
 def settings_for_case(memory, case):
-    """Settings to run a case with, with rules resolved BEFORE the run.
+    """Settings a run starts with.
 
-    STAND-IN FOR SENSING: the simulation has no command layer yet, so a rule
-    cannot react during a run. Until it can, rules are matched against the
-    conditions the case is known to set up. Replace this with
-    `effective_settings` on live sensed values once the command layer exists.
+    Rules on a sensed signal (`SENSED`) are not resolved here: they go to the
+    simulation, which applies them during the run when the robot senses the
+    condition (see `encode_reflexes`). Rules on a condition the robot cannot
+    sense (`friction`, `push_n`) are still matched before the run against what
+    the case is known to set up. That part is a stand-in for sensing.
     """
     signals = case_signals(case)
     settings = effective_settings(memory, signals)

@@ -22,23 +22,32 @@ from fmo.memory import ADAPTER_KNOBS, DEFAULT_SETTINGS, KNOBS
 STEP = {"adapt_stance": 0.1, "adapt_hip": 0.1, "adapt_knee": 0.15, "adapt_gain": 0.15}
 
 
-def _summary(outcome):
+def _evidence(outcome):
+    """The run's summary line, plus its measured results from the run.json saved beside the log."""
     path = Path(outcome.get("log_path") or "")
     if not path.is_file():
         return {}
-    last = path.read_text().strip().splitlines()[-1]
-    return json.loads(last).get("summary", {})
+    evidence = json.loads(path.read_text().strip().splitlines()[-1]).get("summary", {})
+    record = path.with_name("run.json")
+    if record.is_file():
+        results = json.loads(record.read_text()).get("results") or {}
+        evidence = {**evidence, **{key: results[key] for key in ("distance_x_m",) if key in results}}
+    return evidence
 
 
 def score(case, outcome):
     """How good one run was. A pass beats a timeout beats a fall; ties break on distance, or on how late the fall came."""
-    summary = _summary(outcome)
-    distance = max(float(summary.get("distance_x_m", 0.0)), 0.0)
+    evidence = _evidence(outcome)
+    distance = max(float(evidence.get("distance_x_m") or 0.0), 0.0)
     if outcome["result"] == "pass":
         return 100.0 + distance
     if outcome["result"] == "timeout":
         return 50.0 + distance
-    return float(outcome.get("t_s") or 0.0) / case["task"]["duration_s"]
+    fell_at = evidence.get("fell_at_s")
+    if fell_at is None or fell_at < 0:
+        fell_at = outcome.get("t_s") or 0.0
+    # Share of the whole run (1 s of settling, then the walk) that the robot stayed up for.
+    return min(float(fell_at) / (1.0 + case["task"]["duration_s"]), 1.0)
 
 
 def _clip(candidate):

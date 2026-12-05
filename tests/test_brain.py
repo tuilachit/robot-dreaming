@@ -213,3 +213,68 @@ def test_adapter_search_finds_a_stance_that_survives_and_passes_the_gate(tmp_pat
     out = loop.fit_adapter(push, [plain, push], run_case, tmp_path, budget=8, log=lambda _: None)
     assert out["ok"] and out["lesson"]["by"] == "adapter-search"
     assert load_active(tmp_path)["settings"]["adapt_stance"] == 0.1
+
+
+def test_a_sensed_rule_goes_to_the_run_and_is_not_applied_beforehand():
+    from fmo.cases import scenario_params
+    from fmo.memory import encode_reflexes, settings_for_case
+
+    case = {"schema": 1, "id": "case_push", "robot": "spot", "seed": 0, "task": {"duration_s": 5.0, "min_distance_m": 1.0},
+            "sabotage": {"type": "push", "params": {"push_n": 800.0}}, "failure": {"kind": "fall", "t_s": 3.9}, "origin_run": "t"}
+    memory = {"version": 1, "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0}, "head": None, "rules": [
+        {"id": "R1", "when": {"signal": "side_speed", "above": 0.3}, "set": {"adapt_stance": 0.1, "max_speed": 0.7}},
+        {"id": "R2", "when": {"signal": "push_n", "above": 500}, "set": {"turn_speed_cap": 0.5}},
+    ]}
+    assert encode_reflexes(memory) == "side_speed>0.3:adapt_stance=0.1;max_speed=0.7"
+    assert "," not in encode_reflexes(memory)
+    settings = settings_for_case(memory, case)
+    assert settings["max_speed"] == 1.0 and settings["adapt_stance"] == 0.0  # the reflex waits for the run
+    assert settings["turn_speed_cap"] == 0.5  # the rule on a known condition still applies before the run
+    params = scenario_params(case, memory)
+    assert params["reflex"] == "side_speed>0.3:adapt_stance=0.1;max_speed=0.7" and params["speed_mps"] == 1.0
+    assert "reflex" not in scenario_params(case, {**memory, "rules": []})
+
+
+def test_adapter_score_ranks_later_falls_and_longer_walks_higher(tmp_path):
+    from fmo.adapter import score
+
+    case = {"task": {"duration_s": 5.0}}
+
+    def outcome(name, result, fell_at_s=None, distance=0.0):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "walk_smoke.jsonl").write_text(json.dumps({"summary": {"result": result, "fell_at_s": fell_at_s, "t_s": 6.0}}))
+        (folder / "run.json").write_text(json.dumps({"results": {"distance_x_m": distance}}))
+        return {"result": result, "t_s": 6.0, "log_path": str(folder / "walk_smoke.jsonl")}
+
+    early, late = score(case, outcome("a", "fall", 3.4)), score(case, outcome("b", "fall", 4.1))
+    short, far = score(case, outcome("c", "pass", None, 1.0)), score(case, outcome("d", "pass", None, 3.0))
+    stuck = score(case, outcome("e", "timeout", None, 0.4))
+    assert early < late < stuck < short < far
+
+
+def test_dream_on_a_sensed_rule_puts_the_threshold_in_the_measured_gap(tmp_path):
+    from fmo.journal import Journal
+    from fmo.memory import load_active, publish
+    from fmo.sharpen import sharpen, sharpen_sensed
+
+    rule = {"id": "R1", "when": {"signal": "side_speed", "above": 0.4}, "set": {"adapt_gain": 1.2}, "from_lessons": ["L1"]}
+    publish({"version": 0, "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0}, "rules": [rule], "head": None}, tmp_path)
+    base = {"schema": 1, "robot": "spot", "seed": 0, "task": {"duration_s": 5.0, "min_distance_m": 1.0}, "origin_run": "t"}
+    plain = {**base, "id": "case_plain", "sabotage": {"type": "none", "params": {}}, "failure": None}
+    push = {**base, "id": "case_push", "sabotage": {"type": "push", "params": {"push_n": 800.0}}, "failure": {"kind": "fall", "t_s": 3.9}}
+
+    def run_case(case, memory):
+        force = case["sabotage"]["params"].get("push_n", 0.0)
+        peak = 0.1 + force / 160  # plain walk 0.1, 400 N 2.6, 800 N 5.1
+        threshold = next((r["when"]["above"] for r in memory["rules"]), None)
+        saved = threshold is not None and peak > threshold and force <= 1000
+        ok = force < 500 or saved
+        return {"result": "pass" if ok else "fall", "t_s": 5.0, "log_path": "", "peaks": {"side_speed": peak}}
+
+    found = sharpen_sensed("R1", push, "push_n", [400.0, 800.0, 1200.0], [plain, push], run_case, tmp_path)
+    assert found["ok"] and found["gap"] == [0.1, 2.6] and found["uncovered"] == [1200.0]
+    assert load_active(tmp_path)["rules"][0]["when"]["above"] == pytest.approx(0.51, abs=0.01)
+    assert [event["kind"] for event in Journal(tmp_path).read()][-2:] == ["dream", "publish"]
+    with pytest.raises(ValueError, match="sharpen_sensed"):
+        sharpen("R1", push, [600.0], [plain, push], run_case, tmp_path)

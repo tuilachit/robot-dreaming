@@ -9,7 +9,17 @@ import json
 from pathlib import Path
 
 from fmo import llm
-from fmo.memory import DEFAULT_SETTINGS, KNOB_HELP, KNOBS, SIGNALS, case_signals, check_rule, check_settings
+from fmo.memory import (
+    DEFAULT_SETTINGS,
+    KNOB_HELP,
+    KNOBS,
+    SENSED,
+    SENSED_HELP,
+    SIGNALS,
+    case_signals,
+    check_rule,
+    check_settings,
+)
 
 NUMERIC = (*SIGNALS, "t_s", "cmd_forward", "cmd_side", "cmd_turn", "fell_within_1s")
 
@@ -21,6 +31,11 @@ Reply with a JSON object: {"set": {"<setting>": <number>, ...}, "why": "<one sen
 By default a change applies everywhere. To apply it only in the hazard, add
 "when": {"signal": "<signal>", "below": <number>} or {"signal": "<signal>", "above": <number>}.
 Use "when" if a change everywhere would break, or has broken, older cases.
+A "when" on a sensed signal is a reflex: the robot measures that signal on itself
+while it walks, and the change switches on at the moment the signal crosses the
+threshold, then off again about a second after it clears. Prefer a sensed signal
+to "push_n" or "friction", which the robot cannot measure. Set the threshold
+above the peaks measured in normal walking and below the peaks in the failed run.
 Change as few settings as you can. Each entry under "already tried" says what
 happened when that change was tested. Use those results to choose the direction
 and size of your next change, and do not repeat one."""
@@ -62,6 +77,35 @@ def summarise(rows, case_id, window_s=2.0):
     return summary
 
 
+def sensed_peaks(case_id, outputs="outputs"):
+    """Peaks of each sensed signal in saved runs: the failed case's runs, and runs of any case that passed.
+
+    Read from the `run.json` of every run under `outputs`. The gap between the two
+    groups is where a reflex threshold belongs.
+    """
+    failed, normal = [], []
+    for record in sorted(Path(outputs).glob("*/run.json")):
+        folder = record.parent
+        try:
+            results = json.loads(record.read_text()).get("results") or {}
+            case = json.loads((folder / "case.json").read_text())
+            observed = json.loads((folder / "observed_case.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if results.get("reflex_fired") or "peak_tilt" not in results:
+            continue  # A run where a reflex changed the walk does not show what the hazard looks like.
+        peaks = {name: round(results[f"peak_{name}"], 3) for name in SENSED}
+        if case["id"] == case_id and observed["failure"]["kind"]:
+            failed.append(peaks)
+        elif observed["failure"]["kind"] is None and case["sabotage"]["type"] == "none" and not results.get("adapted"):
+            normal.append(peaks)  # Plain walking only: a pushed run that survived is not "normal".
+
+    def highest(group):
+        return {name: max(peaks[name] for peaks in group) for name in SENSED} if group else None
+
+    return {"in runs of this case that failed": highest(failed), "in plain walking runs that passed": highest(normal)}
+
+
 def _outcome(lesson):
     """What happened when a rejected lesson was tested, so the next proposal can learn from it."""
     verified = lesson.get("verified", {})
@@ -75,7 +119,7 @@ def _outcome(lesson):
     return {"set": lesson["set"], "when": lesson.get("when"), "result": result}
 
 
-def _with_model(case, summary, memory, tried):
+def _with_model(case, summary, memory, tried, past=()):
     user = json.dumps(
         {
             "case": case,
@@ -85,9 +129,13 @@ def _with_model(case, summary, memory, tried):
             "settings you may change": {
                 name: {"min": low, "max": high, "meaning": KNOB_HELP[name]} for name, (low, high) in KNOBS.items()
             },
-            "signals a 'when' may test": list(SIGNALS),
+            "signals a 'when' may test": {
+                name: SENSED_HELP.get(name, "set by the case, not sensed by the robot") for name in SIGNALS
+            },
+            "highest value of each sensed signal": sensed_peaks(case["id"]),
             "conditions this case sets up": case_signals(case),
             "already tried": [_outcome(lesson) for lesson in tried],
+            "earlier attempts from memory (real runs; do not repeat one that did not pass)": list(past),
         },
         indent=1,
     )
@@ -123,11 +171,15 @@ def _offline(case, memory, tried):
     return lesson
 
 
-def propose_lesson(case, rows, memory, tried=(), use_model=None):
-    """Propose a lesson for a failed case. Raises ValueError if the proposal is not allowed."""
+def propose_lesson(case, rows, memory, tried=(), use_model=None, past=()):
+    """Propose a lesson for a failed case. Raises ValueError if the proposal is not allowed.
+
+    `past` is what the journal remembers of earlier attempts on this and similar cases
+    (see fmo/evidence.py `recall`), so a change that was already disproved is not proposed again.
+    """
     if use_model is None:
         use_model = llm.has_key()
-    lesson = _with_model(case, summarise(rows, case["id"]), memory, tried) if use_model else _offline(case, memory, tried)
+    lesson = _with_model(case, summarise(rows, case["id"]), memory, tried, past) if use_model else _offline(case, memory, tried)
     check_settings(lesson["set"])
     if lesson.get("when"):
         check_rule({"when": lesson["when"], "set": lesson["set"]})

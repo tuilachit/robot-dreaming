@@ -39,3 +39,6 @@ data/
 *.pt
 *.pth
 *.safetensors
+
+# Lock file for the append-only memory journal
+memory/*.lock

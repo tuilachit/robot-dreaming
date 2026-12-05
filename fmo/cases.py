@@ -4,7 +4,7 @@ import json
 import math
 from pathlib import Path
 
-from fmo.memory import ADAPTER_KNOBS, DEFAULT_SETTINGS, check_settings, settings_for_case
+from fmo.memory import ADAPTER_KNOBS, DEFAULT_SETTINGS, check_settings, encode_reflexes, settings_for_case
 
 PARAMETERS = {
     "low_friction": {"friction": (0.02, 2)},
@@ -54,6 +54,9 @@ def scenario_params(case, memory):
     adapter = {
         name: settings[name] for name in ADAPTER_KNOBS if settings.get(name, DEFAULT_SETTINGS[name]) != DEFAULT_SETTINGS[name]
     }
+    reflex = encode_reflexes(memory)  # Rules on sensed signals (Luke): the scenario applies them mid-run.
+    if reflex:
+        adapter["reflex"] = reflex
     return dict(params, duration_s=task["duration_s"], speed_mps=settings["max_speed"], turn_rate=turn, **adapter)
 
 

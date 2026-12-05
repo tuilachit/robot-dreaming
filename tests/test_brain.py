@@ -334,3 +334,73 @@ def test_consolidate_with_no_proposed_rules_spends_no_runs(tmp_path, monkeypatch
 
     out = loop.consolidate([], run_case, tmp_path)
     assert out == {"ok": False, "rules": [], "reason": "no rules proposed"}
+
+
+def _fixed_results(results):
+    """A runner that returns a fixed result per case id, for testing the gate alone."""
+    return lambda case, memory: {"result": results[case["id"]], "t_s": 5.0, "log_path": ""}
+
+
+def _gate_cases(*ids):
+    return [{"id": case_id} for case_id in ids]
+
+
+def test_gate_rejects_a_case_that_goes_from_timeout_to_fall():
+    baseline = {"case_slip": "timeout", "case_target": "timeout", "case_plain": "pass"}
+    after = {"case_slip": "fall", "case_target": "pass", "case_plain": "pass"}
+    check = gate.verify({}, _gate_cases(*after), _fixed_results(after), baseline, target_id="case_target")
+    assert check["fixed"] and check["broke"] == []  # the old rule saw nothing wrong here
+    assert check["worsened"] == ["case_slip"] and not check["ok"]
+    assert "case_slip (timeout -> fall)" in check["reason"]
+
+
+def test_gate_allows_a_case_that_goes_from_fall_to_timeout():
+    baseline = {"case_slip": "fall", "case_target": "timeout"}
+    after = {"case_slip": "timeout", "case_target": "pass"}
+    check = gate.verify({}, _gate_cases(*after), _fixed_results(after), baseline, target_id="case_target")
+    assert check["ok"] and check["worsened"] == [] and check["broke"] == [] and check["reason"] == ""
+
+
+def test_gate_keeps_its_older_rules():
+    cases = _gate_cases("case_a", "case_b")
+    same = gate.verify({}, cases, _fixed_results({"case_a": "pass", "case_b": "fall"}), {"case_a": "timeout", "case_b": "fall"},
+                       target_id="case_a")
+    assert same["ok"] and same["passed"] == 1 and same["total"] == 2  # a case may keep failing the same way
+    broke = gate.verify({}, cases, _fixed_results({"case_a": "pass", "case_b": "timeout"}), {"case_a": "fall", "case_b": "pass"},
+                        target_id="case_a")
+    assert not broke["ok"] and broke["broke"] == ["case_b"] and broke["worsened"] == []  # pass -> fail is `broke`, not `worsened`
+    unfixed = gate.verify({}, cases, _fixed_results({"case_a": "timeout", "case_b": "pass"}), {"case_a": "timeout", "case_b": "pass"},
+                          target_id="case_a")
+    assert not unfixed["ok"] and not unfixed["fixed"] and unfixed["worsened"] == []
+    unknown = gate.verify({}, cases, _fixed_results({"case_a": "pass", "case_b": "fall"}), {"case_a": "fall"}, target_id="case_a")
+    assert unknown["ok"]  # no baseline for case_b, so nothing to compare it with
+
+
+def test_loop_rejects_and_records_a_fix_that_worsens_an_older_case(tmp_path, monkeypatch):
+    """The v3 mistake: a faster walk fixed a head-on push but turned a slow slip into a fall."""
+    from fmo.journal import Journal
+    from fmo.memory import publish
+
+    publish({"version": 0, "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0}, "rules": [], "head": None}, tmp_path)
+    base = {"schema": 1, "robot": "spot", "seed": 0, "task": {"duration_s": 5.0, "min_distance_m": 1.0}, "origin_run": "t"}
+    slip = {**base, "id": "case_slip", "sabotage": {"type": "low_friction", "params": {"friction": 0.1}}, "failure": None}
+    push = {**base, "id": "case_push", "sabotage": {"type": "push", "params": {"push_n": 800.0, "push_dir_deg": 180.0}},
+            "failure": {"kind": "timeout", "t_s": 5.0}}
+
+    def run_case(case, memory):
+        fast = memory["settings"]["max_speed"] > 1.0
+        if case["id"] == "case_slip":
+            return {"result": "fall" if fast else "timeout", "t_s": 5.0, "log_path": ""}
+        return {"result": "pass" if fast else "timeout", "t_s": 5.0, "log_path": ""}
+
+    monkeypatch.setattr(loop, "propose_lesson", lambda *args, **kwargs: {"set": {"max_speed": 1.3}, "by": "t", "why": "t",
+                                                                         "source_case": "case_push"})
+    outcome = loop.fix_failure(push, [], [slip, push], run_case, tmp_path, max_tries=2)
+    assert not outcome["ok"] and load_active(tmp_path)["version"] == 1  # nothing was published
+    verified = outcome["rejected"][0]["verified"]
+    assert verified["target_result"] == "pass" and verified["broke"] == [] and verified["worsened"] == ["case_slip"]
+    gates = Journal(tmp_path).filter("gate")
+    assert gates[0]["data"]["worsened"] == ["case_slip"] and "timeout -> fall" in gates[0]["data"]["reason"]
+    # Every proposal gets its own lesson id, even though neither was published.
+    assert [lesson["id"] for lesson in outcome["rejected"]] == ["L001", "L002"]
+    assert [event["data"]["lesson"] for event in Journal(tmp_path).filter("proposal")] == ["L001", "L002"]

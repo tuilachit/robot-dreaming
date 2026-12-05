@@ -13,6 +13,7 @@
     <h1>Spot learns from a fall</h1>
     <p id="sub">Loading memory…</p>
     <a class="past-link" href="#saved-runs">Browse past runs <span aria-hidden="true">↓</span></a>
+    <a class="past-link" href="/memory">Explore memory</a>
     <span id="fakeflag"></span>
   </div>
 </header>
@@ -181,8 +182,8 @@ async function start(mem,live,custom){
   const poll=async()=>{
     let j;try{j=await (await fetch('/api/job/'+r.job_id)).json()}catch(e){return}
     const secs=Math.round((Date.now()-t0)/1000);
-    if(j.status==='queued')waiting(mem,'Queued, place '+j.position,j.what+'. One simulator, runs take turns. Waiting '+secs+' s');
-    else if(j.status==='running')waiting(mem,'Running '+Math.round(j.elapsed_s)+' s',j.what+'. A live run takes 60 to 90 seconds.');
+    if(j.status==='queued')waiting(mem,'Queued, place '+j.position,(j.why?j.why+' ':'')+j.what+'. One simulator, runs take turns. Waiting '+secs+' s');
+    else if(j.status==='running')waiting(mem,'Running '+Math.round(j.elapsed_s)+' s',j.why?j.why+' '+j.what+'.':j.what+'. A live run takes 60 to 90 seconds.');
     else if(j.status==='done'){clearInterval(p.timer);show(mem,j.result,false,b,j.note);loadState()}
     else if(j.status==='error'){clearInterval(p.timer);fail(mem,j.error)}
   };
@@ -335,7 +336,7 @@ async function loadState(){
   sel.innerHTML=ats.map(a=>`<option value="${a}" ${a===cur?'selected':''}>push at ${a.toLocaleString('en',{minimumFractionDigits:1,maximumFractionDigits:3})} s</option>`).join('');
   const draw=()=>{grid($('mapB'),st.dream,'before',+sel.value);grid($('mapA'),st.dream,'after',+sel.value)};sel.onchange=draw;draw();
   renderHistory(st.history.events);
-  $('unfixed').innerHTML=st.history.unfixed.map(u=>`<div class="unresolved"><b class="${esc(u.result)}">${esc(u.result)}</b> ${esc(u.case.replace('_',' '))}<p>${esc(u.what)}</p></div>`).join('') || '<p>Every saved case passes.</p>';
+  $('unfixed').innerHTML=st.history.unfixed.map(u=>`<div class="unresolved"><b class="${esc(u.result)}">${esc(u.result)}</b> ${esc(u.case.replace('_',' '))}<p>${esc(u.what)}</p></div>`).join('') + (st.history.unfixed.length ? '<p>A fix must pass its own case and preserve every previously passing case.</p>' : '<p>Every saved case passes.</p>');
 }
 initControls();loadState().catch(e=>{$('sub').textContent='Could not load: '+e});
 </script>

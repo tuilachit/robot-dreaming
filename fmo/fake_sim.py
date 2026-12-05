@@ -4,6 +4,10 @@ import json
 
 
 def simulate(params, folder, run_id):
+    # `push_times`, `recover` and `learn` are accepted and ignored: the fake has one push (the first
+    # time) and no stand-up or in-run learning. Results for those come only from the real simulator.
+    if params.get("push_times"):
+        params = dict(params, push_at_s=float(str(params["push_times"]).split("|")[0]))
     duration = params["duration_s"]
     speed = params["speed_mps"]
     friction = params.get("friction", 1.0)

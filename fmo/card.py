@@ -18,16 +18,56 @@ def _runs(runs, limit=4):
     return shown + (f" +{len(runs) - limit} more" if len(runs) > limit else "") if runs else "-"
 
 
-def _change(attempt, in_force=None):
-    """The change an attempt made. Settings already in force are left out, so only what was new is shown."""
-    in_force = in_force or {}
-    new = {name: value for name, value in attempt["set"].items() if in_force.get(name) != value}
-    shown = new if (new or attempt.get("rules")) else attempt["set"]
-    parts = [f"{name} = {value:g}" for name, value in shown.items()]
-    parts += [f"rule: when {rule['when']} set {rule['set']}" for rule in attempt.get("rules", [])]
-    if attempt.get("rules") and attempt.get("reflex_fired") == 0:
+def _same_rule(rule, other):
+    return rule["when"] == other["when"] and rule["set"] == other["set"]
+
+
+def _memories(everything, events):
+    """What each memory version held, replayed from the journal: {version: (changed settings, rules)}.
+
+    The journal records each published change, not the whole memory, so the memory
+    behind an old attempt is rebuilt by applying those changes in order.
+    """
+    settings, rules, known = {}, [], {0: ({}, [])}
+    for event in everything:
+        data = event["data"]
+        if event["kind"] == "withdraw":
+            settings, rules = known.get(data["to_version"], ({}, []))
+            continue
+        if event["kind"] != "publish":
+            continue
+        change = data.get("change") or {}
+        if change.get("rule"):  # a dream moved one rule's threshold
+            rules = [{**rule, "when": change["when"], "set": change["set"]} if rule.get("id") == change["rule"] else rule
+                     for rule in rules]
+        elif change.get("rules"):  # consolidation: the rules themselves are in the proposal
+            proposal = next((events[ref] for ref in event["refs"] if ref in events and events[ref]["data"].get("rules")), None)
+            rules = [*rules, *(proposal["data"]["rules"] if proposal else [])]
+        elif change.get("when"):
+            rules = [*rules, {"id": f"R{data.get('lesson')}", "when": change["when"], "set": change.get("set") or {}}]
+        else:
+            settings = {**settings, **(change.get("set") or {})}
+        settings = {name: value for name, value in settings.items() if value != DEFAULT_SETTINGS.get(name)}
+        known[data["version"]] = (settings, rules)
+    return known
+
+
+def _change(attempt, before=None):
+    """What an attempt changed, relative to the memory it was run on top of (`before`: its settings and rules).
+
+    Settings and rules that memory already held are left out, so a rule that was
+    already in force is not shown as if this attempt had tried it.
+    """
+    settings, rules = before or ({}, [])
+    parts = [f"{name} = {value:g}" for name, value in attempt["set"].items() if settings.get(name) != value]
+    parts += [f"{name} back to its default ({DEFAULT_SETTINGS.get(name)})" for name in settings if name not in attempt["set"]]
+    new_rules = [rule for rule in attempt.get("rules", []) if not any(_same_rule(rule, other) for other in rules)]
+    parts += [f"rule: when {rule['when']} set {rule['set']}" for rule in new_rules]
+    parts += [f"without rule {rule.get('id', '')}: when {rule['when']} set {rule['set']}" for rule in rules
+              if not any(_same_rule(rule, other) for other in attempt.get("rules", []))]
+    if new_rules and attempt.get("reflex_fired") == 0:
         parts.append("(the sensed rule never fired)")
-    return "; ".join(parts) or "default settings"
+    return "; ".join(parts) or "nothing: the memory of the time, unchanged"
 
 
 def _source(events, publishes, wanted):
@@ -66,7 +106,7 @@ def render(memory_dir=MEMORY_DIR):
 
     out = [f"# Memory card — version {memory['version']}", "",
            "Generated from `memory/active.json` and `memory/journal.jsonl`. Do not edit by hand.", "", "## In force", ""]
-    if not in_force and not memory.get("rules"):
+    if not in_force and not any(memory.get(key) for key in ("rules", "head", "detector")):
         out.append("Nothing yet: the robot runs on its default settings.")
     for name, value in in_force.items():
         out.append(f"- **{name} = {value:g}** everywhere ({KNOB_HELP.get(name, 'no description')}; default {DEFAULT_SETTINGS.get(name)})")
@@ -78,6 +118,9 @@ def render(memory_dir=MEMORY_DIR):
     if memory.get("head"):
         out.append(f"- **Learned layer**: trained on {memory['head'].get('trained_on')} runs; it can only lower the speed.")
 
+    if memory.get("detector"):
+        out.append("- **Early-warning detector** scores motion during a walk.")
+
     active_rules = memory.get("rules", [])
 
     def current(attempt):
@@ -85,43 +128,72 @@ def render(memory_dir=MEMORY_DIR):
         resolved = changed_settings(memory, {"sabotage": attempt.get("sabotage") or {}})
         return attempt["set"] == resolved and attempt["rules"] == active_rules
 
-    rejected = [attempt for attempt in attempts(journal)
+    # Runs are grouped by result as well as by change: the same settings can pass under one
+    # physics and fail under another, and each row must cite only the runs that ended that way.
+    tried = attempts(journal, by_result=True)
+    memories = _memories(everything, events)
+    # An attempt that ran exactly what is in force is an episode of the current memory, not a rejection.
+    rejected = [attempt for attempt in tried
                 if attempt["result"] != "pass" and not current(attempt) and (attempt["set"] or attempt["rules"])]
     out += ["", "## Tried and rejected", ""]
     if rejected:
-        out += ["Changes are shown on top of what is in force.", "",
-                "| Case | Change tried | Ended in | Distance | Runs |", "| --- | --- | --- | --- | --- |"]
+        out += ["Each change is shown relative to the memory at the time: the version in the \"On top of\" column, "
+                "which is not always the one in force now. Runs that ended differently are listed on separate rows.", "",
+                "| Case | On top of | Change tried | Ended in | Distance | Runs |", "| --- | --- | --- | --- | --- | --- |"]
         for attempt in rejected:
             distance = f"{attempt['distance_x_m']:.2f} m" if attempt.get("distance_x_m") is not None else "-"
-            out.append(f"| {attempt['case']} | {_change(attempt, in_force)} | {attempt['result']} | {distance} | {_runs(attempt['runs'], 2)} |")
+            before = memories.get(attempt["version"])
+            on_top = f"v{attempt['version']}" if before is not None else "unknown memory"
+            out.append(f"| {attempt['case']} | {on_top} | {_change(attempt, before)} | {attempt['result']} | {distance} "
+                       f"| {_runs(attempt['runs'], 2)} |")
     else:
         out.append("Nothing has been tried and rejected yet.")
     for gate in (event for event in everything if event["kind"] == "gate" and not event["data"]["ok"]):
         proposal = next((events[ref] for ref in gate["refs"] if ref in events), None)
         if proposal:
-            reason = f"broke {gate['data']['broke']}" if gate["data"].get("broke") else "did not fix the case"
+            data = gate["data"]
+            reasons = ([f"broke {data['broke']}"] if data.get("broke") else []) + \
+                      ([f"made {data['worsened']} worse"] if data.get("worsened") else [])
+            if not data.get("fixed", True) or not reasons:
+                reasons.insert(0, "did not fix the case")
             out.append(f"- Gate rejected {proposal['data'].get('set')}"
                        + (f" when {proposal['data']['when']}" if proposal["data"].get("when") else "")
-                       + f" for `{gate['case']}`: {reason} ({gate['id']}).")
+                       + f" for `{gate['case']}`: {', '.join(reasons)} ({gate['id']}).")
+    withdrawals = [event for event in everything if event["kind"] == "withdraw"]
+    for event in withdrawals:
+        data = event["data"]
+        out.append(f"- Published as v{data['version']}, then withdrawn"
+                   + (f" (lesson {data['lesson']})" if data.get("lesson") else "") + f": {data['why']} ({event['id']}).")
 
     out += ["", "## Episodes", "", "Each saved case and how it last ended under the memory in force.", "",
             "| Case | Conditions | Result | Run |", "| --- | --- | --- | --- |"]
     latest = {}
-    for attempt in attempts(journal):
+    for attempt in tried:  # of the groups that ran the memory in force, the one holding the newest run
         if attempt["case"] == base_case(attempt["case"]) and current(attempt):
-            latest[attempt["case"]] = attempt
+            if attempt["case"] not in latest or attempt["events"][-1] > latest[attempt["case"]]["events"][-1]:
+                latest[attempt["case"]] = attempt
     for case_id in sorted({base_case(event["case"]) for event in everything if event["case"]}):
         attempt = latest.get(case_id)
+        if attempt is None:
+            # A case saved from a failure may have no run event of its own: its failing run is on the failure event.
+            failed = [event for event in everything if event["kind"] == "failure" and event["case"] == case_id
+                      and event["version"] == memory["version"] and (event["data"].get("failure") or {}).get("kind")]
+            if failed:
+                attempt = {"sabotage": failed[-1]["data"].get("sabotage"), "result": failed[-1]["data"]["failure"]["kind"],
+                           "runs": failed[-1]["runs"]}
         sabotage = (attempt or {}).get("sabotage") or {}
         conditions = f"{sabotage.get('type', '-')} {sabotage.get('params') or ''}".strip()
         out.append(f"| {case_id} | {conditions if attempt else '-'} | {attempt['result'] if attempt else 'not run under this memory'} "
                    f"| {_runs(attempt['runs'][-1:]) if attempt else '-'} |")
 
     out += ["", "## Timeline", ""]
-    for publish in publishes:
-        data = publish["data"]
-        took = f", time to fix {data['time_to_fix_s']:.0f} s" if data.get("time_to_fix_s") else ""
-        out.append(f"- **v{data['version']}** ({publish['at']}): {data.get('change') or data.get('what', 'change')} from `{publish['case']}`{took}.")
+    for event in everything:
+        data = event["data"]
+        if event["kind"] == "publish":
+            took = f", time to fix {data['time_to_fix_s']:.0f} s" if data.get("time_to_fix_s") else ""
+            out.append(f"- **v{data['version']}** ({event['at']}): {data.get('change') or data.get('what', 'change')} from `{event['case']}`{took}.")
+        elif event["kind"] == "withdraw":
+            out.append(f"- **v{data['version']} withdrawn** ({event['at']}): memory went back to v{data['to_version']}. {data['why']}")
     if not publishes:
         out.append("No version has been published yet.")
     counts = {}

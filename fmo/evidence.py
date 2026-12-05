@@ -18,14 +18,19 @@ def _key(data):
     return json.dumps({"set": data.get("set", {}), "rules": data.get("rules", [])}, sort_keys=True)
 
 
-def attempts(journal, case_id=None):
-    """Runs grouped by (case, change): the latest result, how many runs, and their ids. Oldest first."""
+def attempts(journal, case_id=None, by_result=False):
+    """Runs grouped by (case, change): the latest result, how many runs, and their ids. Oldest first.
+
+    With `by_result`, runs of the same change that ended differently are kept apart
+    (the same settings can pass under one physics and fail under another), so a
+    group's result is true of every run listed in it.
+    """
     groups = {}
     for event in journal.filter("run"):
         if case_id is not None and event["case"] != case_id:
             continue
         data = event["data"]
-        group = groups.setdefault((event["case"], _key(data)), {
+        group = groups.setdefault((event["case"], _key(data), data["result"] if by_result else None), {
             "case": event["case"], "sabotage": data.get("sabotage"), "set": data.get("set", {}),
             "rules": data.get("rules", []), "count": 0, "runs": [], "events": [],
         })
@@ -100,7 +105,9 @@ def describe(event):
         "proposal": lambda: f"{event['actor']} proposed {data['set']}" + (f" when {data['when']}" if data.get("when") else "")
         + (f" — {data['why']}" if data.get("why") else ""),
         "gate": lambda: f"gate {'passed' if data['ok'] else 'rejected'}: {data['results']}"
-        + (f", broke {data['broke']}" if data.get("broke") else ""),
+        + (f", broke {data['broke']}" if data.get("broke") else "")
+        + (f", worsened {data['worsened']}" if data.get("worsened") else ""),
+        "withdraw": lambda: f"withdrew v{data['version']}, back to v{data['to_version']}: {data['why']}",
         "publish": lambda: f"published v{data['version']}",
         "search": lambda: f"adapter search, {len(data['history'])} candidates, best {data.get('set')}",
         "dream": lambda: f"dream on {data['rule']}: {data.get('signal')} {data.get('from')} -> {data.get('to')}",

@@ -87,7 +87,7 @@ def sharpen(rule_id, case, values, cases, run_case, memory_dir=MEMORY_DIR, worke
     check_rule(target)
     check = gate.verify(candidate, cases, run_case, gate.baseline(memory, cases, run_case, memory_dir), workers=workers)
     if not check["ok"]:
-        return {**found, "reason": f"the new threshold broke {check['broke']}"}
+        return {**found, "reason": f"the gate rejected the new threshold: {check['reason']}"}
     published = publish(candidate, memory_dir)
     save_rules(published["rules"], memory_dir)
     report.record(
@@ -182,7 +182,7 @@ def sharpen_sensed(rule_id, case, axis, values, cases, run_case, memory_dir=MEMO
     check_rule(target)
     check = gate.verify(candidate, cases, run_case, gate.baseline(memory, cases, run_case, memory_dir))
     if not check["ok"]:
-        return finish({**found, "reason": f"the new threshold broke {check['broke']}"})[0]
+        return finish({**found, "reason": f"the gate rejected the new threshold: {check['reason']}"})[0]
     published = publish(candidate, memory_dir)
     save_rules(published["rules"], memory_dir)
     report.record(published["version"], check["results"],

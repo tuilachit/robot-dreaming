@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "robot": "spot",
+  "id": "case_006",
+  "seed": 7,
+  "task": {
+    "duration_s": 5.0,
+    "min_distance_m": 1.0
+  },
+  "sabotage": {
+    "type": "push",
+    "params": {
+      "push_n": 800.0,
+      "push_at_s": 3.0,
+      "push_duration_s": 0.2,
+      "push_dir_deg": 180.0
+    }
+  },
+  "origin_run": "4953c26fff1a4c63920135184df22191",
+  "failure": {
+    "kind": "timeout",
+    "t_s": 5.996000284794718
+  }
+}

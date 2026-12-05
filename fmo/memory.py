@@ -203,8 +203,13 @@ def with_rules(memory, rules, reset=()):
 
 
 def publish(candidate, memory_dir=MEMORY_DIR):
-    """Write the candidate as the next version of active.json. Call only after the gate passes."""
+    """Write the candidate as the next version of active.json. Call only after the gate passes.
+
+    A version number is never used twice. After a version is withdrawn, active.json holds
+    an older number, so the next number is taken past every version on the scoreboard too.
+    """
     published = copy.deepcopy(candidate)
-    published["version"] = load_active(memory_dir)["version"] + 1
+    used = [entry.get("version", 0) for entry in _read(Path(memory_dir) / "scoreboard.json", [])]
+    published["version"] = max([load_active(memory_dir)["version"], *used]) + 1
     _write(Path(memory_dir) / "active.json", published)
     return published

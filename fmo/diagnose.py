@@ -112,8 +112,13 @@ def _outcome(lesson):
     target = verified.get("target_result")
     if target and target != "pass":
         result = f"this case still ended in {target}"
-    elif verified.get("broke"):
-        result = f"fixed this case but broke older cases {verified['broke']}"
+    elif verified.get("broke") or verified.get("worsened"):
+        result = "fixed this case but " + " and ".join(
+            f"{word} older cases {verified[name]}"
+            for name, word in (("broke", "broke"), ("worsened", "made already-failing")) if verified.get(name)
+        )
+        if verified.get("worsened"):
+            result += " end in a worse outcome (for example timeout -> fall)"
     else:
         result = "was not allowed"
     return {"set": lesson["set"], "when": lesson.get("when"), "result": result}
@@ -161,7 +166,8 @@ def _offline(case, memory, tried):
         change = {"max_speed": max(KNOBS["max_speed"][0], settings["max_speed"] / 2)}
     change = {name: round(value, 3) for name, value in change.items()}
     lesson = {"set": change, "why": f"Offline heuristic for {sabotage} then {kind}", "by": "offline-fallback"}
-    broke_others = any(tried_lesson.get("verified", {}).get("broke") for tried_lesson in tried)
+    broke_others = any(tried_lesson.get("verified", {}).get("broke") or tried_lesson.get("verified", {}).get("worsened")
+                       for tried_lesson in tried)
     signals = case_signals(case)
     if broke_others and sabotage == "low_friction":
         # A change everywhere broke an older case, so retry the first change only on low friction.

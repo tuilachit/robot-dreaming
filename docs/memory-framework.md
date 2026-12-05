@@ -35,6 +35,7 @@ The robot loads one file, `memory/active.json`. Everything else explains how tha
 | `publish` | A change reaches `memory/active.json` | `fmo.loop` |
 | `search` | An adapter search finishes | `fmo.loop.fit_adapter` |
 | `dream` | A replay-with-variation sweep finishes | `fmo.demo` |
+| `withdraw` | A published version is taken back and `active.json` returns to an older one | by hand, after a review |
 
 ## Views built from the journal
 
@@ -64,7 +65,9 @@ uv run python -m fmo.journal outputs   # backfill runs made before the journal e
 
 ## Rules that keep it trustworthy
 
-- Only `fmo.memory.publish` writes `memory/active.json`, and only after the gate passes.
+- Only `fmo.memory.publish` writes `memory/active.json`, and only after the gate passes. The one exception is a withdrawal: `active.json` is put back to an earlier version's exact contents, and a `withdraw` event in the journal says which version, why, and on which runs.
+- The gate ranks outcomes pass > timeout > fall. It rejects a change that does not fix its target case, that breaks a passing case, or that makes an already-failing case worse (timeout -> fall).
+- A version number is never used twice: `publish` numbers past every version on the scoreboard, including withdrawn ones.
 - The journal is written under a file lock, so parallel runs cannot corrupt it. Ids are the line number.
 - Tests pass their own memory folder, so they never touch `memory/`.
 - Do not edit `journal.jsonl` or `MEMORY_CARD.md` by hand.

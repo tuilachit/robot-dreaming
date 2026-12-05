@@ -176,3 +176,38 @@ def test_dream_grid_maps_before_and_after_and_journals_it(tmp_path):
     assert found["summary"]["before"]["passed"] == 1 and found["summary"]["after"]["passed"] == 3
     assert "| 1200 | fall | fall |" in dreamgrid.render(case, found)
     assert Journal(tmp_path).filter("dream")[0]["data"]["summary"]["after"]["total"] == 4
+
+
+def test_card_splits_runs_by_result_and_shows_changes_relative_to_the_memory_of_the_time(tmp_path):
+    from fmo import card, report
+    from fmo.journal import Journal
+    from fmo.memory import load_active, publish
+
+    rule = {"id": "RL002", "when": {"signal": "side_speed", "above": 0.6}, "set": {"adapt_gain": 1.2}, "from_lessons": ["L002"]}
+    v1 = publish({"version": 0, "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0}, "rules": [rule], "head": None}, tmp_path)
+    journal = Journal(tmp_path)
+    journal.append("publish", "loop", {"version": 1, "lesson": "L002", "change": {"set": rule["set"], "when": rule["when"]}},
+                   case="case_slip", version=1)
+    slip = {"type": "low_friction", "params": {"friction": 0.1}}
+
+    def run(result, run_id, speed=None, version=1):
+        journal.append("run", "sim", {"sabotage": slip, "set": {"max_speed": speed} if speed else {}, "rules": [rule], "result": result},
+                       case="case_slip", version=version, runs=[run_id])
+
+    run("pass", "run_old_physics")  # the memory in force, before the physics changed
+    run("timeout", "run_new_physics")  # the same memory, after
+    run("fall", "run_faster", speed=1.3)  # a change tried on top of v1
+    report.record(1, {"case_slip": "timeout"}, "v1", tmp_path)
+    report.record(2, {"case_slip": "fall"}, "v2, later withdrawn", tmp_path)
+    journal.append("withdraw", "review", {"version": 2, "to_version": 1, "why": "case_slip went from timeout to fall"}, version=1)
+
+    text = card.render(tmp_path)
+    rejected = text.split("## Tried and rejected")[1].split("## Episodes")[0]
+    episodes = text.split("## Episodes")[1].split("## Timeline")[0]
+    assert "relative to the memory at the time" in rejected and "on top of what is in force" not in text
+    assert "| case_slip | v1 | max_speed = 1.3 | fall |" in rejected
+    assert "side_speed" not in rejected  # the rule in force was not something this attempt tried
+    assert "run_old_physics" not in rejected and "run_new_physics" not in rejected  # runs of the memory in force are episodes
+    assert "| timeout | `run_new_`" in episodes and "run_old_" not in episodes  # the newest result, cited with its own run
+    assert "then withdrawn" in rejected and "**v2 withdrawn**" in text
+    assert publish(load_active(tmp_path), tmp_path)["version"] == 3 and v1["version"] == 1  # a withdrawn number is not reused

@@ -302,3 +302,40 @@ def fit_adapter(case, cases, run_case, memory_dir=MEMORY_DIR, budget=12, variant
         return {"ok": True, "lesson": attempt, "rejected": rejected, "version": published["version"],
                 "time_to_fix_s": time_to_fix_s, **found}
     return {"ok": False, "reason": "the adapter did not pass the gate", "rejected": rejected, **found}
+
+
+def apply_lessons(case, new_lessons, cases, run_case, memory_dir=MEMORY_DIR):
+    """Test several lessons together as one candidate, and publish them if the gate passes.
+
+    For a fix that needs more than one change at once, such as adding an in-run rule and
+    lifting a speed cap that the rule makes unnecessary. `case` is the failure being fixed.
+    """
+    started = time.monotonic()
+    memory = load_active(memory_dir)
+    journal = Journal(memory_dir)
+    run_case = traced(run_case, journal)
+    failure = _log_failure(journal, case, memory)
+    baseline = gate.baseline(memory, cases, run_case, memory_dir, known={case["id"]: case["failure"]["kind"]})
+    lessons = load_lessons(memory_dir)
+    candidate, proposals, kept = memory, [], []
+    for offset, lesson in enumerate(new_lessons, start=1):
+        lesson = {**lesson, "id": f"L{len(lessons) + offset:03d}", "source_case": case["id"]}
+        candidate = with_lesson(candidate, lesson)
+        proposals.append(_log_proposal(journal, case, memory, lesson, failure))
+        kept.append(lesson)
+    mark = journal.mark()
+    check = gate.verify(candidate, cases, run_case, baseline, target_id=case["id"])
+    checked = _log_gate(journal, case, memory, check, proposals[-1], mark)
+    verified = {"passed": check["passed"], "total": check["total"], "broke": check["broke"],
+                "target_result": check["results"].get(case["id"])}
+    if not check["ok"]:
+        return {"ok": False, "verified": verified, "results": check["results"]}
+    published = publish(candidate, memory_dir)
+    save_lessons([*lessons, *({**lesson, "verified": verified} for lesson in kept)], memory_dir)
+    save_rules(published["rules"], memory_dir)
+    time_to_fix_s = time.monotonic() - started
+    for lesson, proposal in zip(kept, proposals):
+        _log_publish(journal, case, published, lesson, [proposal, checked], time_to_fix_s)
+    report.record(published["version"], check["results"],
+                  f"lessons {', '.join(lesson['id'] for lesson in kept)} for {case['id']}", memory_dir, time_to_fix_s=time_to_fix_s)
+    return {"ok": True, "version": published["version"], "lessons": kept, "verified": verified, "results": check["results"]}

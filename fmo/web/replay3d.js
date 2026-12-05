@@ -216,6 +216,46 @@ function init() {
   const follow = new THREE.Vector3(0, 0, 0.3);
   let snap = true;
 
+  // Both traces share the same height and time scales. Rebuild only when the loaded runs change.
+  const profile = $('height-lines');
+  const playhead = document.querySelector('.playhead');
+  function drawHeightProfile(live) {
+    let lowest = 0, highest = 0.5;
+    for (const actor of live) {
+      for (const height of actor.data.z) {
+        if (Number.isFinite(height)) {
+          lowest = Math.min(lowest, height);
+          highest = Math.max(highest, height);
+        }
+      }
+    }
+    const bottom = Math.floor(lowest * 4) / 4;
+    const top = Math.ceil(highest * 4) / 4;
+    const y = height => 100 * (top - height) / (top - bottom);
+    const threshold = y(0.25);
+    // Paint the dashed empty-memory trace last so coincident traces still show both colors.
+    const lines = [...live].reverse().map(actor => {
+      const {t, z} = actor.data;
+      let move = true;
+      const path = [];
+      for (let i = 0; i < t.length; i++) {
+        if (!Number.isFinite(z[i]) || !Number.isFinite(t[i])) { move = true; continue; }
+        const x = 1000 * t[i] / (clock.end || 1);
+        path.push(`${move ? 'M' : 'L'}${x.toFixed(2)},${y(z[i]).toFixed(2)}`);
+        move = false;
+      }
+      const dash = actor.side === SIDES.empty ? 'stroke-dasharray="5 3"' : '';
+      return `<path d="${path.join(' ')}" stroke="${actor.side.css}" ${dash}/>`;
+    });
+    profile.innerHTML = `<path class="fall-line" d="M0 ${threshold} H1000"/>${lines.join('')}`;
+    profile.parentElement.style.setProperty('--threshold', threshold + '%');
+    $('height-max').textContent = top + ' m';
+    $('height-min').textContent = bottom + ' m';
+    $('height-end').textContent = +clock.end.toFixed(2) + ' s';
+    $('height-legend').innerHTML = live.map(actor =>
+      `<span class="${actor.side === SIDES.empty ? 'without' : 'with'}">${actor.side.name}</span>`).join('');
+  }
+
   function load(mem) {
     const actor = actors[mem];
     if (!actor) return;
@@ -235,6 +275,7 @@ function init() {
     if (!live.length) return;
     clock.end = Math.max(...live.map(a => a.data.end));
     scrub.max = clock.end.toFixed(2);
+    drawHeightProfile(live);
     const icy = live.some(a => a.data.friction < 1);
     groundMat.color.set(icy ? 0x1c4263 : 0x202833);
     grids[0].visible = !icy;
@@ -274,6 +315,7 @@ function init() {
       if (clock.t >= clock.end) { clock.t = clock.end; setPlaying(false); }
     }
     scrub.value = clock.t;
+    playhead.style.left = (100 * clock.t / (clock.end || 1)) + '%';
     readout.textContent = clock.t.toFixed(2) + ' s';
 
     const centre = new THREE.Vector3();

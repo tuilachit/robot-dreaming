@@ -237,6 +237,7 @@ def memory_words(memory):
     names = {"side_speed": "sideways speed", "tilt": "body tilt", "tilt_rate": "tilt rate", "adapt_gain": "the policy's output gain",
              "max_speed": "walking speed"}
     rules = []
+    triggers = []
     for rule in memory.get("rules", []):
         when, change = rule.get("when") or {}, rule.get("set") or {}
         signal = names.get(when.get("signal"), str(when.get("signal")))
@@ -245,7 +246,19 @@ def memory_words(memory):
             rules.append(f"When {signal} goes above {when['above']:g}, {actions}")
         else:
             rules.append(f"When {json.dumps(when)}, {actions}")
-    return {"settings": lines, "rules": rules}
+        threshold = when.get("above")
+        if isinstance(threshold, (int, float)) and when.get("signal") and change:
+            unit = " m/s" if when["signal"] == "side_speed" else ""
+            triggers.append({
+                "condition": f"{signal} > {threshold:g}{unit}",
+                "action": ", ".join(f"{names.get(k, k)} = {v:g}" for k, v in change.items()),
+            })
+        else:
+            triggers.append(None)
+    return {
+        "settings": lines, "rules": rules, "triggers": triggers,
+        "walk_limit": settings.get("max_speed", 1.0), "turn_limit": settings.get("turn_speed_cap", 1.0),
+    }
 
 
 def history(root, version):

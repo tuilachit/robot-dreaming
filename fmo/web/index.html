@@ -58,10 +58,22 @@
     <div class="bar"><h2>3D replay</h2>
       <button id="r3play">Pause</button><input type="range" id="r3scrub" aria-label="Replay time" min="0" max="6" step="0.01" value="0"><span id="r3time">0.00 s</span>
       <span id="r3speed"><button data-s="0.5">0.5x</button><button data-s="1" class="on">1x</button><button data-s="2">2x</button></span>
-      <span class="r3chip"><i style="background:#e3b341"></i>no memory</span><span class="r3chip"><i style="background:#58a6ff"></i>with memory</span>
     </div>
     <div id="r3stage"><canvas id="r3canvas"></canvas><div id="r3labels"></div></div>
-    <div class="cap"><span>3D replay from the run log (body pose is real, legs are illustrative). The two robots are drawn 2 m apart; each run started from the same spot. Red arrow: push. Green glow: reflex active. Red dashed frame: 0.25 m fall line. Drag to rotate, wheel to zoom.</span><span id="r3note"></span></div>
+    <figure class="height-profile">
+      <figcaption><strong>Body height</strong><span id="height-legend"></span></figcaption>
+      <div class="height-plot">
+        <span class="y-top" id="height-max"></span><span class="y-bottom" id="height-min"></span>
+        <svg id="height-lines" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Recorded body height over time"></svg>
+        <span class="threshold-label">Fall line · 0.25 m</span>
+        <i class="playhead" aria-hidden="true"></i>
+      </div>
+      <div class="time-axis"><span>0 s</span><span id="height-end"></span></div>
+    </figure>
+    <div class="cap">
+      <span>Drag to rotate · Scroll to zoom</span><span id="r3note"></span>
+      <details><summary>Replay guide</summary><p>Body pose follows the run log. Leg motion is illustrative. The robots start at the same spot and are displayed 2 m apart. The red arrow marks a push, the green glow marks a reflex, and the dashed frame marks the 0.25 m fall line.</p></details>
+    </div>
   </div></div>
 
 </div>
@@ -70,7 +82,7 @@
   <section class="panel scoreboard"><h2>Saved case scoreboard</h2><div id="board"></div></section>
   <div class="panel wide" id="saved-runs"><div class="map-head"><h2>Past runs by force and direction</h2><select id="atSel" aria-label="Dream map push time"></select></div>
     <div class="maps"><div><h3>Before: empty memory</h3><div id="mapB"></div></div><div><h3 id="mapAT">After: published memory</h3><div id="mapA"></div></div></div>
-    <p style="color:var(--dim)">Click a cell to load that run above. Blank cells have not been run yet.</p></div>
+    <p class="map-help">Select an outcome to replay. A dash means no run.</p></div>
   <div class="panel"><h2>Memory history</h2><div id="hist"></div></div>
   <div class="panel"><h2>Unresolved cases</h2><div id="unfixed"></div></div>
 </div>
@@ -164,7 +176,7 @@ function show(mem,r,replayed,b,note){
   <div class="what">${esc(r.what)}</div>
   <div class="stats">
    <div class="stat"><small>Distance walked</small><b>${r.distance_m.toFixed(2)} m</b></div>
-   <div class="stat"><small>Lowest body height (fall line ${S.fallLine} m)</small><b class="${low?'fall':'pass'}">${h==null?'n/a':h.toFixed(2)+' m'}</b></div>
+   <div class="stat"><small>Lowest height</small><b class="${low?'fall':'pass'}">${h==null?'n/a':h.toFixed(2)+' m'}</b></div>
    <div class="stat"><small>Reflex fired</small><b>${r.reflex_at_s!=null?'at '+r.reflex_at_s.toFixed(2)+' s':'never'}</b></div>
   </div>${vid}<div class="chart-key"><span>Body height (m)</span><span>Sideways speed (m/s)</span><span>Push</span><span>Reflex active</span></div><canvas aria-label="Body height and sideways speed over time"></canvas>
   <div class="foot"><span>${src}${note?' &middot; '+esc(note):''}</span>${b?'<button>Run it again live</button>':''}</div>`;
@@ -191,7 +203,7 @@ function chart(c,r){
   const line=(arr,y,col)=>{g.strokeStyle=col;g.lineWidth=2.5;g.beginPath();arr.forEach((v,i)=>i?g.lineTo(x(s.t[i]),y(v)):g.moveTo(x(s.t[i]),y(v)));g.stroke()};
   line(s.side,ys,'#e3b341');line(s.height,yh,'#e6edf3');
   g.font='12px sans-serif';
-  g.fillStyle='#f85149';g.fillText('fall line',W-R-52,yh(S.fallLine)-4);
+  g.fillStyle='#f85149';g.fillText('fall '+S.fallLine+' m',W-R-66,yh(S.fallLine)-4);
   g.fillStyle='#9aa4af';for(let t=0;t<=tmax;t++)g.fillText(t+'s',x(t)-6,H-6);
   g.fillStyle='#e6edf3';g.fillText(hmax.toFixed(1),8,T+10);g.fillText('0',8,H-B);
   g.fillStyle='#e3b341';g.fillText(smax.toFixed(1),W-R+6,T+10);g.fillText('0',W-R+6,H-B);
@@ -205,12 +217,81 @@ function grid(el,cells,side,at){
   let h='<table><tr><th>push</th>'+forces.map(f=>`<th>${f} N</th>`).join('')+'</tr>';
   for(const d of dirs){h+=`<tr><th>${DNAME[d]}</th>`;
     for(const f of forces){const m=mine.filter(c=>c.push_n===f&&(c.dir===-180?180:c.dir)===d).sort((a,b)=>b.started_at-a.started_at)[0];
-      h+=m?`<td><button class="cell ${m.result}" data-run="${m.run_id}" data-side="${side}">${m.result}</button></td>`:'<td class="none">&middot;</td>'}
+      h+=m?`<td><button class="cell ${m.result}" data-run="${m.run_id}" data-side="${side}">${m.result}</button></td>`:'<td class="none">—</td>'}
     h+='</tr>'}
   el.innerHTML=h+'</table>';
   el.onclick=async e=>{const id=e.target.dataset.run;if(!id)return;const mem=e.target.dataset.side==='before'?'empty':'published';
     const r=await (await fetch('/api/run/'+id)).json();if(r.error)return;
     const p=r.params;show(mem,r,true,{push_n:p.push_n||0,push_dir_deg:p.push_dir_deg||0,push_at_s:p.push_at_s||3,friction:p.friction||1,video:false});revealResult(panels[mem].el)};
+}
+
+const outcomes = {
+  pass: {symbol: '✓', label: 'Pass'},
+  fall: {symbol: '×', label: 'Fall'},
+  timeout: {symbol: '◷', label: 'Timeout'}
+};
+
+function outcomeMark(result) {
+  const known = Object.hasOwn(outcomes, result);
+  const mark = known ? outcomes[result] : {symbol: result ? '?' : '—', label: result || 'No result'};
+  return `<span class="outcome-mark ${known ? result : 'missing'}" title="${esc(mark.label)}"><span aria-hidden="true">${esc(mark.symbol)}</span><span class="sr-only">${esc(mark.label)}</span></span>`;
+}
+
+function renderMemory(memory) {
+  const limits = memory.walk_limit == null || memory.turn_limit == null
+    ? `<p>${memory.settings.map(esc).join(' · ')}</p>`
+    : `<dl class="limits"><div><dt>Walk limit</dt><dd>${esc(memory.walk_limit)} <small>m/s</small></dd></div>
+        <div><dt>Turn limit</dt><dd>${esc(memory.turn_limit)} <small>rad/s</small></dd></div></dl>`;
+  const rules = memory.rules.map((text, i) => {
+    const trigger = memory.triggers?.[i];
+    if (!trigger) return `<p>${esc(text)}</p>`;
+    return `<div class="trigger"><span>${esc(trigger.condition)}</span><b aria-label="then">→</b><span>${esc(trigger.action)}</span></div>`;
+  }).join('');
+  $('mem').innerHTML = limits + (rules || '<p>No in-run rules.</p>');
+}
+
+function renderScoreboard(rows) {
+  const el = $('board');
+  if (!rows.length) { el.textContent = 'No saved case checks yet.'; return; }
+  const cases = [...new Set(rows.flatMap(row => Object.keys(row.results)))].sort();
+  const legend = Object.entries(outcomes).map(([key, value]) =>
+    `<span>${outcomeMark(key)} ${value.label}</span>`).join('');
+  const headings = cases.map(id => `<th scope="col">${esc(id.replace('case_', 'Case '))}</th>`).join('');
+  const checks = rows.map((row, i) => {
+    const values = Object.values(row.results);
+    const passed = values.filter(v => v === 'pass').length;
+    const cells = cases.map(id => `<td>${outcomeMark(row.results[id])}</td>`).join('');
+    return `<tr><th scope="row">v${esc(row.version)} <small>Check ${i + 1}</small></th>${cells}<td class="pass-total">${passed}/${values.length}</td></tr>`;
+  }).join('');
+  const notes = rows.map((row, i) => `<li><b>Check ${i + 1} · v${esc(row.version)}</b> ${esc(row.event)}</li>`).join('');
+  const expanded = el.querySelector('details')?.open;
+  el.innerHTML = `<div class="matrix-scroll"><table class="matrix" aria-label="Saved case outcomes by check"><thead><tr><th scope="col">Memory</th>${headings}<th scope="col">Passed</th></tr></thead><tbody>${checks}</tbody></table></div>
+    <div class="matrix-key">${legend}</div><details ${expanded ? 'open' : ''}><summary>Check notes</summary><ol class="notes">${notes}</ol></details>`;
+}
+
+const eventNames = {failure: 'Failure', proposal: 'Proposed fix', gate_ok: 'Fix accepted', gate_rejected: 'Fix rejected', publish: 'Published'};
+
+function renderHistory(events) {
+  const el = $('hist');
+  if (!events.length) { el.textContent = 'No events yet.'; return; }
+  const expanded = new Set(Array.from(el.querySelectorAll('details[open]'), item => item.dataset.key));
+  const episodes = [];
+  for (const event of events) {
+    let episode = episodes.at(-1);
+    if (!episode || episode[0].case !== event.case || event.kind === 'failure') {
+      episode = [];
+      episodes.push(episode);
+    }
+    episode.push(event);
+  }
+  el.innerHTML = episodes.map((episode, i) => {
+    const first = episode[0], last = episode.at(-1);
+    const key = String(first.id || i);
+    const steps = episode.map(e => `<li><strong>${esc(eventNames[e.kind] || e.kind)}</strong><small>${esc((e.at || '').slice(11,16))} · v${esc(e.version ?? '—')}</small><p>${esc(e.text)}</p></li>`).join('');
+    return `<details class="episode" data-key="${esc(key)}" ${expanded.has(key) ? 'open' : ''}><summary>
+      <b>${esc((first.case || 'Other events').replace('case_', 'Case '))}</b>
+      <span>${episode.length} events · ${esc(eventNames[last.kind] || last.kind)}</span></summary><ol class="timeline">${steps}</ol></details>`;
+  }).join('');
 }
 
 async function loadState(){
@@ -220,15 +301,13 @@ async function loadState(){
   $('fakeflag').textContent=st.fake?'FAKE SIMULATOR MODE':'';
   $('memP').textContent=`Published (v${st.version})`;$('mapAT').textContent=`After: published memory (v${st.version})`;
   if(first){idle('empty');idle('published')}
-  $('mem').innerHTML='<ul>'+st.memory.settings.map(s=>`<li>${esc(s)}</li>`).join('')+'</ul>'+(st.memory.rules.length?st.memory.rules.map(r=>`<p class="rule">${esc(r)}</p>`).join(''):'<p>No in-run rules.</p>');
-  const sb=st.history.scoreboard,cases=[...new Set(sb.flatMap(r=>Object.keys(r.results)))].sort();
-  $('board').innerHTML='<table><tr><th>memory</th>'+cases.map(c=>`<th>${esc(c.replace('case_','case '))}</th>`).join('')+'<th style="text-align:left">what happened</th></tr>'+
-    sb.map(r=>`<tr><th>v${r.version}</th>`+cases.map(c=>r.results[c]?`<td class="c ${r.results[c]}" style="cursor:default">${r.results[c]}</td>`:'<td class="none">&middot;</td>').join('')+`<td style="text-align:left;font-size:15px">${esc(r.event)}</td></tr>`).join('')+'</table>';
+  renderMemory(st.memory);
+  renderScoreboard(st.history.scoreboard);
   const ats=[...new Set(st.dream.map(c=>c.at))].sort((a,b)=>a-b),sel=$('atSel'),cur=sel.value?+sel.value:(ats.includes(3)?3:ats[0]);
-  sel.innerHTML=ats.map(a=>`<option value="${a}" ${a===cur?'selected':''}>push at ${a.toFixed(1)} s</option>`).join('');
+  sel.innerHTML=ats.map(a=>`<option value="${a}" ${a===cur?'selected':''}>push at ${a.toLocaleString('en',{minimumFractionDigits:1,maximumFractionDigits:3})} s</option>`).join('');
   const draw=()=>{grid($('mapB'),st.dream,'before',+sel.value);grid($('mapA'),st.dream,'after',+sel.value)};sel.onchange=draw;draw();
-  $('hist').innerHTML=st.history.events.map(e=>`<div class="ev ${e.kind}"><small>${esc((e.at||'').slice(11,16))} ${esc(e.case||'')}</small>${esc(e.text)}</div>`).join('')||'<p>No events.</p>';
-  $('unfixed').innerHTML=st.history.unfixed.length?st.history.unfixed.map(u=>`<div class="ev gate_rejected"><b class="${u.result}">${u.result.toUpperCase()}</b> &nbsp;${esc(u.case.replace('_',' '))}: ${esc(u.what)}</div>`).join('')+'<p style="color:var(--dim)">These stay red on the scoreboard. The gate refuses any fix that does not pass every saved case.</p>':'<p>Every saved case passes.</p>';
+  renderHistory(st.history.events);
+  $('unfixed').innerHTML=st.history.unfixed.map(u=>`<div class="unresolved"><b class="${esc(u.result)}">${esc(u.result)}</b> ${esc(u.case.replace('_',' '))}<p>${esc(u.what)}</p></div>`).join('') || '<p>Every saved case passes.</p>';
 }
 initControls();loadState().catch(e=>{$('sub').textContent='Could not load: '+e});
 </script>

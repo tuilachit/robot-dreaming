@@ -1,0 +1,25 @@
+start 16:36:36
+16:36:36 Failure: case_004  {'type': 'push', 'params': {'push_n': 800.0, 'push_at_s': 3.0, 'push_duration_s': 0.2, 'push_dir_deg': 90.0}}  ->  {'kind': 'fall', 't_s': 3.9760001888498664}
+16:36:36 Memory before: v0, gate suite: 4 case(s)
+16:36:42 Submitted walk_smoke 7815d78e2b1d45ea8dbcde43098e033d
+16:54:24 Submitted walk_smoke 793e6b5ca7284840a050f217161f0f3b
+16:56:51 Submitted walk_smoke 8eadda26dc304bad8e1b575fb94e850e
+16:59:28 Submitted walk_smoke 948efdd8e8324160a703d46d439cc5a4
+17:00:18 Submitted walk_smoke f8a502b3a7fe48ed8b6aaf843a529e95
+17:01:05 Submitted walk_smoke 7837c0f57b394deca6b3bc50244c5ce7
+17:01:48 Submitted walk_smoke 823a87e5c1f74818a7ff2a7d84b64920
+17:02:34   kept:     {'adapt_stance': 0.3} when {'signal': 'side_speed', 'above': 0.12}  [openai]  Widening the stance when sideways speed exceeds the normal peak of 0.097 m/s should help Spot resist tipping from the lateral push without changing its normal gait.
+17:02:34 Published v1. Time to fix: 1557.7 s
+17:02:34 
+17:02:34 | Case | v1 |
+17:02:34 | --- | --- |
+17:02:34 | case_001 | timeout |
+17:02:34 | case_002 | fall |
+17:02:34 | case_003 | pass |
+17:02:35 | case_004 | pass |
+17:02:35 | **Passed** | 2/4 |
+17:02:35 
+17:02:35 - v1: lesson L001 for case_004, time to fix 1557.7 s
+17:02:35 
+17:02:35 Memory card: <scratch copy of memory>/MEMORY_CARD.md
+end 17:02:35

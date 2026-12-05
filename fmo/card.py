@@ -137,8 +137,8 @@ def render(memory_dir=MEMORY_DIR):
                 if attempt["result"] != "pass" and not current(attempt) and (attempt["set"] or attempt["rules"])]
     out += ["", "## Tried and rejected", ""]
     if rejected:
-        out += ["Each change is shown relative to the memory at the time: the version in the \"On top of\" column, "
-                "which is not always the one in force now. Runs that ended differently are listed on separate rows.", "",
+        out += [("Each change is shown relative to the memory at the time: the version in the \"On top of\" column, "
+                 "which is not always the one in force now. Runs that ended differently are listed on separate rows."), "",
                 "| Case | On top of | Change tried | Ended in | Distance | Runs |", "| --- | --- | --- | --- | --- | --- |"]
         for attempt in rejected:
             distance = f"{attempt['distance_x_m']:.2f} m" if attempt.get("distance_x_m") is not None else "-"
@@ -169,9 +169,9 @@ def render(memory_dir=MEMORY_DIR):
             "| Case | Conditions | Result | Run |", "| --- | --- | --- | --- |"]
     latest = {}
     for attempt in tried:  # of the groups that ran the memory in force, the one holding the newest run
-        if attempt["case"] == base_case(attempt["case"]) and current(attempt):
-            if attempt["case"] not in latest or attempt["events"][-1] > latest[attempt["case"]]["events"][-1]:
-                latest[attempt["case"]] = attempt
+        newest = attempt["case"] not in latest or attempt["events"][-1] > latest[attempt["case"]]["events"][-1]
+        if attempt["case"] == base_case(attempt["case"]) and current(attempt) and newest:
+            latest[attempt["case"]] = attempt
     for case_id in sorted({base_case(event["case"]) for event in everything if event["case"]}):
         attempt = latest.get(case_id)
         if attempt is None:

@@ -21,6 +21,7 @@ No simulator and no model is called here.
 """
 
 import argparse
+import itertools
 import json
 import math
 from pathlib import Path
@@ -63,7 +64,7 @@ def _progress(rows):
     going backward, or not going forward, does.
     """
     total = 0.0
-    for a, b in zip(rows, rows[1:]):
+    for a, b in itertools.pairwise(rows):
         yaw = a["yaw_rad"] + math.remainder(b["yaw_rad"] - a["yaw_rad"], math.tau) / 2
         total += (b["pos"][0] - a["pos"][0]) * math.cos(yaw) + (b["pos"][1] - a["pos"][1]) * math.sin(yaw)
     return total

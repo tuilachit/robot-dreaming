@@ -15,7 +15,8 @@ from fmo.runner import run_case
 from fmo.verify import run_suite, verify
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT = read(ROOT / "memory/active.json")
+# The starting memory, fixed here: memory/active.json changes every time a fix is published.
+DEFAULT = {"version": 0, "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0}, "rules": [], "head": None}
 CASES = [read(ROOT / f"cases/case_{n:03}.json") for n in (1, 2, 3)]
 REAL = ROOT / "examples/walk_smoke"
 EXAMPLE = ROOT / "fmo/examples/fake_low_friction"

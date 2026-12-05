@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 from fmo import llm
-from fmo.memory import KNOBS, SIGNALS, case_signals, check_rule, check_settings
+from fmo.memory import DEFAULT_SETTINGS, KNOB_HELP, KNOBS, SIGNALS, case_signals, check_rule, check_settings
 
 NUMERIC = (*SIGNALS, "t_s", "cmd_forward", "cmd_side", "cmd_turn", "fell_within_1s")
 
@@ -82,7 +82,9 @@ def _with_model(case, summary, memory, tried):
             "last_seconds_before_failure": summary,
             "current_settings": memory["settings"],
             "current_rules": memory.get("rules", []),
-            "settings you may change": {name: {"min": low, "max": high} for name, (low, high) in KNOBS.items()},
+            "settings you may change": {
+                name: {"min": low, "max": high, "meaning": KNOB_HELP[name]} for name, (low, high) in KNOBS.items()
+            },
             "signals a 'when' may test": list(SIGNALS),
             "conditions this case sets up": case_signals(case),
             "already tried": [_outcome(lesson) for lesson in tried],
@@ -98,7 +100,7 @@ def _with_model(case, summary, memory, tried):
 
 def _offline(case, memory, tried):
     """FALLBACK, NOT THE MODEL: fixed heuristics, used when there is no API key."""
-    settings = dict(memory["settings"])
+    settings = {**DEFAULT_SETTINGS, **memory["settings"]}
     for lesson in tried:
         settings.update(lesson["set"])
     sabotage = case["sabotage"]["type"]

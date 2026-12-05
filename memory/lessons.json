@@ -1,0 +1,17 @@
+[
+  {
+    "set": {
+      "max_speed": 0.7
+    },
+    "why": "The 0.4 m/s cap prevented the fall but timed out, so an intermediate cap may preserve enough stability under the sideways push while allowing Spot to cover 1 m in 5 s.",
+    "by": "openai",
+    "source_case": "case_004",
+    "id": "L001",
+    "verified": {
+      "passed": 3,
+      "total": 4,
+      "broke": [],
+      "target_result": "pass"
+    }
+  }
+]

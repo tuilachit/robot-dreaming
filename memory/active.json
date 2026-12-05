@@ -1,7 +1,7 @@
 {
-  "version": 0,
+  "version": 1,
   "settings": {
-    "max_speed": 1.0,
+    "max_speed": 0.7,
     "turn_speed_cap": 1.0
   },
   "rules": [],

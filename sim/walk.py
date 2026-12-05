@@ -48,6 +48,12 @@ def walk_smoke(
         le=180.0,
         description="Push direction in the ground plane; 0 = +x (forward), 90 = +y (left)",
     ),
+    adapt_stance: float = antioch.param(
+        0.0, ge=-0.4, le=0.4, description="Output adapter: hip abduction offset, rad; + widens the stance"
+    ),
+    adapt_hip: float = antioch.param(0.0, ge=-0.4, le=0.4, description="Output adapter: hip pitch offset, rad"),
+    adapt_knee: float = antioch.param(0.0, ge=-0.5, le=0.5, description="Output adapter: knee offset, rad"),
+    adapt_gain: float = antioch.param(1.0, ge=0.5, le=1.5, description="Output adapter: gain on the policy's output"),
 ) -> None:
     import numpy as np
     import torch
@@ -63,6 +69,17 @@ def walk_smoke(
     world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
     UsdLux.DomeLight.Define(antioch.stage(), "/World/Light").CreateIntensityAttr(1500)
     spot = SpotFlatTerrainPolicy(prim_path="/World/Spot", position=[0.0, 0.0, 0.8])
+    adapted = any(abs(v) > 1e-9 for v in (adapt_stance, adapt_hip, adapt_knee, adapt_gain - 1.0))
+    if adapted:
+        # Output adapter (robot brain): edit only the walking policy's LAST layer. Every earlier layer stays
+        # frozen. Joint order is fl_hx fr_hx hl_hx hr_hx, then the four hy, then the four kn, and the joint
+        # target is default_pos + action * action_scale, so a bias of rad / action_scale moves a joint by rad.
+        output_layer = getattr(spot.policy.actor, "6")
+        offsets = [adapt_stance, -adapt_stance, adapt_stance, -adapt_stance, *[adapt_hip] * 4, *[adapt_knee] * 4]
+        with torch.no_grad():
+            output_layer.weight.mul_(adapt_gain)
+            output_layer.bias.mul_(adapt_gain)
+            output_layer.bias.add_(torch.tensor(offsets, dtype=output_layer.bias.dtype) / spot._action_scale)
     # Articulation has no apply_forces, so the push goes through a RigidPrim on the root link (Spot's body).
     base_path = spot.robot.link_paths[0][0]
     base = RigidPrim(base_path)
@@ -192,6 +209,11 @@ def walk_smoke(
             "push_peak_speed_mps": peak_push_speed,
             "base_path": base_path,
             "base_mass_kg": base_mass_kg,
+            "adapted": adapted,
+            "adapt_stance": adapt_stance,
+            "adapt_hip": adapt_hip,
+            "adapt_knee": adapt_knee,
+            "adapt_gain": adapt_gain,
         }
     )
     run.check("policy initialised and stepped", ready and state["t"] > SETTLE_S)

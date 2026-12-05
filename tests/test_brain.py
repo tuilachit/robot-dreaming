@@ -194,3 +194,22 @@ def test_runs_are_recorded_as_training_rows(tmp_path):
     recording(ICE, {"settings": dict(DEFAULT_SETTINGS), "rules": []})
     assert head.load_runs(tmp_path / "runs.jsonl") == [
         {"case_id": "case_001", "friction": 0.1, "push_n": 0.0, "speed_mps": 1.0, "result": "fall", "fell": 1}]
+
+
+def test_adapter_search_finds_a_stance_that_survives_and_passes_the_gate(tmp_path):
+    from fmo import loop
+    from fmo.memory import load_active, settings_for_case
+
+    push = {"schema": 1, "id": "case_push", "robot": "spot", "seed": 0, "task": {"duration_s": 5.0, "min_distance_m": 1.0},
+            "sabotage": {"type": "push", "params": {"push_n": 800.0}}, "failure": {"kind": "fall", "t_s": 3.9}, "origin_run": "t"}
+    plain = {**push, "id": "case_plain", "sabotage": {"type": "none", "params": {}}, "failure": None}
+
+    def run_case(case, memory):
+        stance = settings_for_case(memory, case)["adapt_stance"]
+        pushed = case["sabotage"]["type"] == "push"
+        ok = (0.05 <= stance <= 0.15) if pushed else stance <= 0.15
+        return {"result": "pass" if ok else "fall", "t_s": 5.0 if ok else 3.9, "log_path": ""}
+
+    out = loop.fit_adapter(push, [plain, push], run_case, tmp_path, budget=8, log=lambda _: None)
+    assert out["ok"] and out["lesson"]["by"] == "adapter-search"
+    assert load_active(tmp_path)["settings"]["adapt_stance"] == 0.1

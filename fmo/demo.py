@@ -14,8 +14,9 @@ from pathlib import Path
 
 from fmo import loop, report
 from fmo.diagnose import load_table
+from fmo.head import record_runs
 from fmo.memory import MEMORY_DIR, load_active
-from fmo.sharpen import sharpen
+from fmo.sharpen import sharpen, vary
 
 
 def _show(lesson):
@@ -32,11 +33,15 @@ def main(argv=None):
     parser.add_argument("--runner", default="fmo.runner:run_case", help="module:function that runs a case")
     parser.add_argument("--dream", help="Comma-separated values of the rule's signal to replay, e.g. 0.05,0.2,0.4")
     parser.add_argument("--offline", action="store_true", help="Use the offline fallback, not the model")
-    parser.add_argument("--tries", type=int, default=3)
+    parser.add_argument("--tries", type=int, default=3, help="Model proposals to try; 0 skips the model")
+    parser.add_argument("--adapter", type=int, default=0, metavar="BUDGET",
+                        help="If no proposal passes, train the output adapter by search with this many candidates")
+    parser.add_argument("--adapter-variants", help="Also train the adapter on dreamed variants, e.g. push_n=900,1000")
     args = parser.parse_args(argv)
 
     module, function = args.runner.split(":")
     run_case = getattr(importlib.import_module(module), function)
+    run_case = record_runs(run_case)  # every run becomes a training row in data/runs.jsonl
     case = json.loads(Path(args.case).read_text())
     cases = [json.loads(path.read_text()) for path in sorted(Path(args.cases).glob("*.json"))]
     if case["id"] not in {saved["id"] for saved in cases}:
@@ -51,8 +56,18 @@ def main(argv=None):
         verified = lesson.get("verified", {})
         print(f"  rejected: {_show(lesson)}")
         print(f"            gate: this case {verified.get('target_result')}, broke {verified.get('broke')}")
+    if not outcome["ok"] and args.adapter:
+        variants = []
+        if args.adapter_variants:
+            signal, values = args.adapter_variants.split("=")
+            variants = [vary(case, signal, float(value)) for value in values.split(",")]
+        print(f"Training the output adapter by search: {args.adapter} candidates, {1 + len(variants)} case(s) each")
+        outcome = loop.fit_adapter(case, cases, run_case, args.memory, budget=args.adapter, variants=variants)
+        for lesson in outcome.get("rejected", []):
+            print(f"  rejected: {_show(lesson)}")
+            print(f"            gate: this case {lesson['verified']['target_result']}, broke {lesson['verified']['broke']}")
     if not outcome["ok"]:
-        print("No proposal passed the gate. Memory is unchanged.")
+        print(f"Nothing passed the gate. Memory is unchanged. {outcome.get('reason', '')}")
         return 1
     print(f"  kept:     {_show(outcome['lesson'])}")
     print(f"Published v{outcome['version']}. Time to fix: {outcome['time_to_fix_s']:.1f} s")

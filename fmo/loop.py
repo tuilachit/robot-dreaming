@@ -121,3 +121,50 @@ def fit_head(rows, cases, run_case, memory_dir=MEMORY_DIR, holdout=()):
     published = publish(with_head(memory, weights), memory_dir)
     report.record(published["version"], check["results"], f"learned layer trained on {len(rows)} runs", memory_dir)
     return {"ok": True, "version": published["version"], "head": weights, **scores}
+
+
+def fit_adapter(case, cases, run_case, memory_dir=MEMORY_DIR, budget=12, variants=(), log=print):
+    """Train the output adapter on a failed case by search, and publish it if it passes the gate.
+
+    If the adapter fixes the case but breaks an older one, it is retried as a rule
+    that applies only in this case's conditions.
+    """
+    from fmo import adapter
+    from fmo.memory import case_signals
+
+    started = time.monotonic()
+    memory = load_active(memory_dir)
+    baseline = gate.baseline(memory, cases, run_case, memory_dir, known={case["id"]: case["failure"]["kind"]})
+    found = adapter.search(case, memory, run_case, budget=budget, variants=variants, log=log)
+    if not found["passed"]:
+        return {"ok": False, "reason": "no adapter in the budget passed the case", **found}
+    lessons = load_lessons(memory_dir)
+    lesson = {
+        "id": f"L{len(lessons) + 1:03d}", "set": found["set"], "source_case": case["id"], "by": "adapter-search",
+        "why": f"Output adapter trained by search: best of {len(found['history'])} candidates over {found['runs']} runs.",
+    }
+    signals = case_signals(case)
+    scopes = [None]
+    if case["sabotage"]["type"] == "push":
+        scopes.append({"signal": "push_n", "above": round(signals["push_n"] / 2, 1)})
+    elif case["sabotage"]["type"] == "low_friction":
+        scopes.append({"signal": "friction", "below": round((signals["friction"] + 1.0) / 2, 3)})
+    rejected = []
+    for when in scopes:
+        attempt = {**lesson, **({"when": when} if when else {})}
+        check = gate.verify(with_lesson(memory, attempt), cases, run_case, baseline, target_id=case["id"])
+        attempt["verified"] = {"passed": check["passed"], "total": check["total"], "broke": check["broke"],
+                               "target_result": check["results"].get(case["id"])}
+        if not check["ok"]:
+            rejected.append(attempt)
+            continue
+        published = publish(with_lesson(memory, attempt), memory_dir)
+        save_lessons([*lessons, attempt], memory_dir)
+        if attempt.get("when"):
+            save_rules(published["rules"], memory_dir)
+        time_to_fix_s = time.monotonic() - started
+        report.record(published["version"], check["results"], f"adapter {attempt['id']} for {case['id']}", memory_dir,
+                      time_to_fix_s=time_to_fix_s, rejected=len(rejected))
+        return {"ok": True, "lesson": attempt, "rejected": rejected, "version": published["version"],
+                "time_to_fix_s": time_to_fix_s, **found}
+    return {"ok": False, "reason": "the adapter did not pass the gate", "rejected": rejected, **found}

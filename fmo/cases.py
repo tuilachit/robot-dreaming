@@ -4,7 +4,7 @@ import json
 import math
 from pathlib import Path
 
-from fmo.memory import check_settings, settings_for_case
+from fmo.memory import ADAPTER_KNOBS, DEFAULT_SETTINGS, check_settings, settings_for_case
 
 PARAMETERS = {
     "low_friction": {"friction": (0.02, 2)},
@@ -50,7 +50,11 @@ def scenario_params(case, memory):
     check_settings(settings)
     cap = settings["turn_speed_cap"]
     turn = min(cap, max(-cap, task.get("turn_rate", 0.0)))
-    return dict(params, duration_s=task["duration_s"], speed_mps=settings["max_speed"], turn_rate=turn)
+    # Output-adapter settings (Luke): passed through only when they differ from "no change".
+    adapter = {
+        name: settings[name] for name in ADAPTER_KNOBS if settings.get(name, DEFAULT_SETTINGS[name]) != DEFAULT_SETTINGS[name]
+    }
+    return dict(params, duration_s=task["duration_s"], speed_mps=settings["max_speed"], turn_rate=turn, **adapter)
 
 
 def save_case(case, destination):

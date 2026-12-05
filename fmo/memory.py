@@ -16,11 +16,32 @@ MEMORY_DIR = Path("memory")
 KNOBS = {
     "max_speed": (0.1, 2.0),
     "turn_speed_cap": (0.1, 2.0),
+    "adapt_stance": (-0.4, 0.4),
+    "adapt_hip": (-0.4, 0.4),
+    "adapt_knee": (-0.5, 0.5),
+    "adapt_gain": (0.5, 1.5),
 }
 
 DEFAULT_SETTINGS = {
     "max_speed": 1.0,
     "turn_speed_cap": 1.0,
+    "adapt_stance": 0.0,
+    "adapt_hip": 0.0,
+    "adapt_knee": 0.0,
+    "adapt_gain": 1.0,
+}
+
+# The output adapter: four numbers that edit only the LAST layer of the walking
+# policy (its bias and gain). Every earlier layer stays frozen.
+ADAPTER_KNOBS = ("adapt_stance", "adapt_hip", "adapt_knee", "adapt_gain")
+
+KNOB_HELP = {
+    "max_speed": "forward speed command, m/s",
+    "turn_speed_cap": "cap on the turn rate command, rad/s",
+    "adapt_stance": "output-layer bias on hip abduction, rad; positive spreads the feet wider apart",
+    "adapt_hip": "output-layer bias on hip pitch, rad",
+    "adapt_knee": "output-layer bias on the knees, rad",
+    "adapt_gain": "gain on the walking policy's output layer; 1.0 leaves it unchanged",
 }
 
 # Conditions a rule may test. `friction` and `push_n` are in the run log.
@@ -88,7 +109,7 @@ def rule_applies(rule, signals):
 
 def effective_settings(memory, signals):
     """Settings for this moment: the base settings, overridden by each rule that applies."""
-    settings = dict(memory["settings"])
+    settings = {**DEFAULT_SETTINGS, **memory["settings"]}
     for rule in memory.get("rules", []):
         if rule_applies(rule, signals):
             settings.update(rule["set"])

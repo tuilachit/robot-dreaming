@@ -66,7 +66,7 @@ def walk_smoke(
     from isaacsim.core.utils.viewports import set_camera_view
     from isaacsim.robot.policy.examples.robots import SpotFlatTerrainPolicy
     from PIL import Image, ImageDraw, ImageFont
-    from pxr import UsdLux
+    from pxr import PhysxSchema, UsdLux, UsdPhysics
 
     world = antioch.world()
     world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
@@ -77,6 +77,15 @@ def walk_smoke(
     base = RigidPrim(base_path)
     link_paths = list(spot.robot.link_paths[0])
     links = RigidPrim(link_paths)  # every link, read for the 3D telemetry view
+    # PhysX averages two touching materials' friction by default, so Spot's feet would hide a slippery
+    # floor. Combine by minimum instead; PhysX uses the higher-priority mode of the pair (average < min <
+    # multiply < max), so a "min" ground material makes `friction` an upper bound on foot grip.
+    friction_materials = []
+    for prim in antioch.stage().Traverse():
+        if prim.HasAPI(UsdPhysics.MaterialAPI):
+            PhysxSchema.PhysxMaterialAPI.Apply(prim).CreateFrictionCombineModeAttr().Set("min")
+            static = UsdPhysics.MaterialAPI(prim).GetStaticFrictionAttr().Get()
+            friction_materials.append(f"{prim.GetPath()}={static}")
     world.reset()
 
     push_dir = np.array([math.cos(math.radians(push_dir_deg)), math.sin(math.radians(push_dir_deg)), 0.0])
@@ -397,6 +406,7 @@ def walk_smoke(
             "video_error": video_error,
             "video_encoder": video_encoder,
             "telemetry_error": telemetry_error,
+            "friction_materials": ", ".join(friction_materials),
         }
     )
     run.check("policy initialised and stepped", ready and state["t"] > SETTLE_S)

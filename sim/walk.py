@@ -165,8 +165,8 @@ def walk_smoke(
     for prim in antioch.stage().Traverse():
         if prim.HasAPI(UsdPhysics.MaterialAPI):
             PhysxSchema.PhysxMaterialAPI.Apply(prim).CreateFrictionCombineModeAttr().Set("min")
-            static = UsdPhysics.MaterialAPI(prim).GetStaticFrictionAttr().Get()
-            friction_materials.append(f"{prim.GetPath()}={static}")
+            grip = UsdPhysics.MaterialAPI(prim).GetStaticFrictionAttr().Get()
+            friction_materials.append(f"{prim.GetPath()}={grip}")
     world.reset()
 
     push_dir = np.array([math.cos(math.radians(push_dir_deg)), math.sin(math.radians(push_dir_deg)), 0.0])

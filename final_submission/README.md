@@ -28,8 +28,11 @@ console (`https://console.antioch.com/scenarios/<run id>?org_id=org_HnzN6KJUhcYp
 | `clips/05a_gust_no_memory.mp4` | The gust without memory alone | `65de58d887cf4b15ae3f398440b2cf51` |
 | `clips/05b_gust_memory_v2.mp4` | The gust with memory v2 alone; the reflex fires at 3.10 s | `002d6c31e62b400590a6861535c4c041` |
 
+| `clips/07_long_walk_three_hits.mp4` | 15 s side by side: one 14 s walk with three hits (1000 N shove from the left at 3 s, 250 N gust from the left at 7-8.5 s, 1000 N shove from the right at 11 s). No memory falls at 3.38 s; memory v2 stays up through all three | `6331bb75b5d145d2819e5f7afe64b00d` vs `36f256c41f884995b2fadeb28aec62f4` (branch `sim/multi-push`) |
 | `clips/06_diagram_and_timeline.mp4` | 26 s: the loop diagram builds up step by step (14 s), then the memory timeline v0 → v1 → v2, what carried over and what is not solved (12 s) | from `memory/MEMORY_CARD.md` and `memory/journal.jsonl` |
 | `clips/06a_diagram.png`, `clips/06b_timeline.png` | Still images of both, for slides | — |
+
+Facts for the voice-over on `07`: every push landed in both runs (100, 750 and 100 physics steps). With memory v2 the reflex fired 3 times, once per hit, and Spot never fell (lowest `up_z` 0.89). It is carried about 17 m sideways by the two hits from the left, so say "stays upright through all three", not "walks straight through". The shove from the right was never trained on either.
 
 Facts for the voice-over on `06`: v1 (max speed 0.7 m/s) was proposed by the
 OpenAI model (journal E000033). v2 (the sideways reflex) was found by a search

@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "settings": {
     "max_speed": 1.0,
     "turn_speed_cap": 1.0
@@ -16,6 +16,19 @@
       },
       "from_lessons": [
         "L002"
+      ]
+    },
+    {
+      "id": "RL004",
+      "when": {
+        "signal": "patch_friction",
+        "below": 0.03
+      },
+      "set": {
+        "adapt_stance": 0.1
+      },
+      "from_lessons": [
+        "L004"
       ]
     }
   ],

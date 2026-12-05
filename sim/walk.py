@@ -7,6 +7,7 @@ Antioch, that a velocity command moves the robot, and that a fall is detected.
 """
 
 import io
+import itertools
 import json
 import math
 import shutil
@@ -55,7 +56,10 @@ def parse_reflex(text: str) -> list[dict]:
             op = ">" if ">" in test else "<"
             signal, _, threshold = test.partition(op)
             signal, threshold = signal.strip(), float(threshold)
-            changes = {name.strip(): float(value) for name, value in (item.split("=") for item in sets.split(";") if item)}
+            changes = {
+                name.strip(): float(value)
+                for name, value in (item.split("=") for item in sets.split(";") if item)
+            }
         except ValueError as error:
             raise ValueError(f"bad reflex rule {part!r}: {error}") from None
         if signal not in SENSED:
@@ -70,6 +74,33 @@ def parse_reflex(text: str) -> list[dict]:
                 raise ValueError(f"bad reflex rule {part!r}: {name} must be between {low} and {high}")
         rules.append({"signal": signal, "op": op, "threshold": threshold, "set": changes, "until": -1.0})
     return rules
+
+
+def parse_pushes(text: str) -> list[dict]:
+    """A schedule of pushes: `at_s:force_n:dir_deg:duration_s;...`, e.g. `3:1000:90:0.2;7:250:90:1.5`.
+
+    `at_s` is seconds from scenario start (walking starts at 1 s), `dir_deg` is the direction in
+    the ground plane (0 = +x forward, 90 = +y left, -90 = right). Pushes must not overlap.
+    """
+    pushes = []
+    for part in filter(None, (piece.strip() for piece in text.split(";"))):
+        try:
+            at_s, force_n, dir_deg, duration_s = (float(value) for value in part.split(":"))
+        except ValueError:
+            raise ValueError(f"bad push {part!r}: expected at_s:force_n:dir_deg:duration_s") from None
+        if not (
+            0.0 <= at_s <= 31.0
+            and 0.0 < force_n <= 5000.0
+            and -180.0 <= dir_deg <= 180.0
+            and 0.01 <= duration_s <= 2.0
+        ):
+            raise ValueError(f"bad push {part!r}: at_s 0-31, force 0-5000 N, dir -180-180, duration 0.01-2 s")
+        pushes.append({"at_s": at_s, "force_n": force_n, "dir_deg": dir_deg, "duration_s": duration_s})
+    pushes.sort(key=lambda push: push["at_s"])
+    for first, second in itertools.pairwise(pushes):
+        if second["at_s"] < first["at_s"] + first["duration_s"]:
+            raise ValueError(f"pushes overlap: {first} and {second}")
+    return pushes
 
 
 def add_slippery_floor(stage, friction, patch_start_x_m, patch_end_x_m, patch_friction):
@@ -131,19 +162,36 @@ def walk_smoke(
     adapt_stance: float = antioch.param(
         0.0, ge=-0.4, le=0.4, description="Output adapter: hip abduction offset, rad; + widens the stance"
     ),
-    adapt_hip: float = antioch.param(0.0, ge=-0.4, le=0.4, description="Output adapter: hip pitch offset, rad"),
+    adapt_hip: float = antioch.param(
+        0.0, ge=-0.4, le=0.4, description="Output adapter: hip pitch offset, rad"
+    ),
     adapt_knee: float = antioch.param(0.0, ge=-0.5, le=0.5, description="Output adapter: knee offset, rad"),
-    adapt_gain: float = antioch.param(1.0, ge=0.5, le=1.5, description="Output adapter: gain on the policy's output"),
+    adapt_gain: float = antioch.param(
+        1.0, ge=0.5, le=1.5, description="Output adapter: gain on the policy's output"
+    ),
     reflex: str = antioch.param(
-        "", description="Reflex rules applied during the run when the robot senses a condition; see parse_reflex"
+        "",
+        description="Reflex rules applied during the run when the robot senses a condition; see parse_reflex",
+    ),
+    pushes: str = antioch.param(
+        "",
+        description="Several pushes, `at_s:force_n:dir_deg:duration_s;...`; replaces push_n and friends when set",
     ),
     video: bool = antioch.param(
         True, description="Record walk_smoke.mp4 with a camera that follows the robot"
     ),
-    record_both: bool = antioch.param(False, description="Save both walk.gif and walk_smoke.mp4 from this run"),
-    patch_length_m: float = antioch.param(0.0, ge=0.0, le=30.0, description="Slippery strip length; 0 disables it"),
-    patch_start_x_m: float = antioch.param(1.5, ge=-60.0, le=60.0, description="World X coordinate of the strip start"),
-    patch_friction: float = antioch.param(0.02, ge=0.0, le=2.0, description="Friction coefficient inside the strip"),
+    record_both: bool = antioch.param(
+        False, description="Save both walk.gif and walk_smoke.mp4 from this run"
+    ),
+    patch_length_m: float = antioch.param(
+        0.0, ge=0.0, le=30.0, description="Slippery strip length; 0 disables it"
+    ),
+    patch_start_x_m: float = antioch.param(
+        1.5, ge=-60.0, le=60.0, description="World X coordinate of the strip start"
+    ),
+    patch_friction: float = antioch.param(
+        0.02, ge=0.0, le=2.0, description="Friction coefficient inside the strip"
+    ),
 ) -> None:
     import numpy as np
     import torch
@@ -157,6 +205,11 @@ def walk_smoke(
 
     video = video or record_both
     reflexes = parse_reflex(reflex)  # before the scene is built, so a bad rule fails fast
+    schedule = parse_pushes(pushes)
+    if not schedule and push_n > 0:  # the single push the saved cases use
+        schedule = [
+            {"at_s": push_at_s, "force_n": push_n, "dir_deg": push_dir_deg, "duration_s": push_duration_s}
+        ]
     patch_enabled = patch_length_m > 0.0
     patch_end_x_m = patch_start_x_m + patch_length_m
     if patch_enabled and patch_friction >= friction:
@@ -166,7 +219,9 @@ def walk_smoke(
     if patch_enabled:
         add_slippery_floor(antioch.stage(), friction, patch_start_x_m, patch_end_x_m, patch_friction)
     else:
-        world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
+        world.scene.add_default_ground_plane(
+            static_friction=friction, dynamic_friction=friction, restitution=0.0
+        )
     UsdLux.DomeLight.Define(antioch.stage(), "/World/Light").CreateIntensityAttr(1500)
     spot = SpotFlatTerrainPolicy(prim_path="/World/Spot", position=[0.0, 0.0, 0.8])
     adapted = any(abs(v) > 1e-9 for v in (adapt_stance, adapt_hip, adapt_knee, adapt_gain - 1.0))
@@ -188,7 +243,14 @@ def walk_smoke(
     def set_adapter(settings: dict) -> None:
         """Rebuild the output layer from the shipped weights with this adapter. Called again when a reflex fires."""
         stance, gain = settings["adapt_stance"], settings["adapt_gain"]
-        offsets = [stance, -stance, stance, -stance, *[settings["adapt_hip"]] * 4, *[settings["adapt_knee"]] * 4]
+        offsets = [
+            stance,
+            -stance,
+            stance,
+            -stance,
+            *[settings["adapt_hip"]] * 4,
+            *[settings["adapt_knee"]] * 4,
+        ]
         shift = torch.tensor(offsets, dtype=base_bias.dtype, device=base_bias.device) / spot._action_scale
         with torch.no_grad():
             output_layer.weight.copy_(base_weight * gain)
@@ -215,9 +277,16 @@ def walk_smoke(
             friction_materials.append(f"{prim.GetPath()}={grip}")
     world.reset()
 
-    push_dir = np.array([math.cos(math.radians(push_dir_deg)), math.sin(math.radians(push_dir_deg)), 0.0])
-    push_force = (push_n * push_dir).reshape(1, 3)
-    push_end_s = push_at_s + push_duration_s
+    for push in schedule:
+        angle = math.radians(push["dir_deg"])
+        push["dir"] = np.array([math.cos(angle), math.sin(angle), 0.0])
+        push["force"] = (push["force_n"] * push["dir"]).reshape(1, 3)
+        push["end_s"] = push["at_s"] + push["duration_s"]
+        push["steps"] = 0
+
+    def active_push(t: float) -> "dict | None":
+        return next((push for push in schedule if push["at_s"] <= t < push["end_s"]), None)
+
     state = {"ready": False, "t": 0.0, "walk": None, "still": None, "push_steps": 0, "pushing": False}
     sense = {
         "step": 0,
@@ -257,7 +326,9 @@ def walk_smoke(
         t = state["t"]
         for rule in reflexes:
             value = now.get(rule["signal"])
-            if value is not None and (value > rule["threshold"] if rule["op"] == ">" else value < rule["threshold"]):
+            if value is not None and (
+                value > rule["threshold"] if rule["op"] == ">" else value < rule["threshold"]
+            ):
                 rule["until"] = t + REFLEX_HOLD_S
         active = [index for index, rule in enumerate(reflexes) if t < rule["until"]]
         if active == sense["active"]:
@@ -300,9 +371,11 @@ def walk_smoke(
                 sense["active_s"] += dt
         spot.forward(dt, state["walk"] if state["t"] >= SETTLE_S else state["still"])
         # External forces last one physics step, so re-apply on every step of the window.
-        state["pushing"] = push_n > 0 and push_at_s <= state["t"] < push_end_s
-        if state["pushing"] and base.is_physics_tensor_entity_valid():
-            base.apply_forces(push_force)
+        push = active_push(state["t"])
+        state["pushing"] = push is not None
+        if push is not None and base.is_physics_tensor_entity_valid():
+            base.apply_forces(push["force"])
+            push["steps"] += 1
             state["push_steps"] += 1
 
     callback_id = SimulationManager.register_callback(on_physics_step, IsaacEvents.POST_PHYSICS_STEP)
@@ -350,9 +423,13 @@ def walk_smoke(
         )
         draw.rectangle([0, 0, image.width, 44], fill=(0, 0, 0))
         draw.text((14, 8), caption, fill=(255, 255, 255), font=font)
-        if push_n > 0 and push_at_s <= t < push_end_s:
+        push = active_push(t)
+        if push is not None:
             draw.text(
-                (14, 52), f"PUSH {push_n:.0f} N at {push_dir_deg:.0f} deg", fill=(230, 40, 40), font=font
+                (14, 52),
+                f"PUSH {push['force_n']:.0f} N at {push['dir_deg']:.0f} deg",
+                fill=(230, 40, 40),
+                font=font,
             )
         if fallen:
             draw.text((14, 90), f"FELL at {fell_at_s:.2f} s", fill=(230, 40, 40), font=font)
@@ -436,15 +513,16 @@ def walk_smoke(
             logger.value("world/legs", rr.Points3D(link_pos, radii=0.03, colors=[[60, 60, 60]]))
             if strips:
                 logger.value("world/legs/lines", rr.LineStrips3D(strips, radii=0.015, colors=[[60, 60, 60]]))
-            pushing = push_n > 0 and push_at_s <= t < push_end_s
+            push = active_push(t)
+            pushing = push is not None
             if pushing:
                 logger.value(
                     "world/push",
                     rr.Arrows3D(
                         origins=[pos],
-                        vectors=[push_dir * push_n / 500.0],  # 1 m of arrow per 500 N
+                        vectors=[push["dir"] * push["force_n"] / 500.0],  # 1 m of arrow per 500 N
                         colors=[[230, 40, 40]],
-                        labels=[f"push {push_n:.0f} N"],
+                        labels=[f"push {push['force_n']:.0f} N"],
                     ),
                 )
             elif telemetry["pushing"]:
@@ -458,7 +536,7 @@ def walk_smoke(
                 telemetry["fall_logged"] = True
             logger.scalar("metrics/base_height_m", pos[2])
             logger.scalar("metrics/up_z", up_z)
-            logger.scalar("metrics/push_n", push_n if pushing else 0.0)
+            logger.scalar("metrics/push_n", push["force_n"] if pushing else 0.0)
             if tick:
                 trail.append(pos)
                 if len(trail) > 1:
@@ -492,9 +570,9 @@ def walk_smoke(
             on_slippery_patch = patch_enabled and patch_start_x_m <= x < patch_end_x_m
             if on_slippery_patch and entered_patch_at_s is None:
                 entered_patch_at_s = t
-            if push_n > 0 and push_at_s <= t < push_at_s + 1.0:
+            if schedule and schedule[0]["at_s"] <= t < schedule[0]["at_s"] + 1.0:
                 lin_vel = spot.robot.get_velocities()[0].numpy()[0]
-                peak_push_speed = max(peak_push_speed, float(np.dot(lin_vel, push_dir)))
+                peak_push_speed = max(peak_push_speed, float(np.dot(lin_vel, schedule[0]["dir"])))
             if t >= SETTLE_S:
                 min_height = min(min_height, z)
                 min_up_z = min(min_up_z, up_z)
@@ -541,7 +619,7 @@ def walk_smoke(
                         "up_z": round(up_z, 4),
                         "friction": patch_friction if on_slippery_patch else friction,
                         **({"on_slippery_patch": on_slippery_patch} if patch_enabled else {}),
-                        "push_n": push_n if push_at_s <= t < push_end_s else 0.0,
+                        "push_n": active_push(t)["force_n"] if active_push(t) else 0.0,
                         "cmd": [
                             float(state["walk"][0]) if commanding else 0.0,
                             0.0,
@@ -620,7 +698,9 @@ def walk_smoke(
             "physics_engine": str(SimulationManager.get_active_physics_engine()),
             "push_n": push_n,
             "push_steps_applied": state["push_steps"],
-            "push_impulse_ns": push_n * state["push_steps"] * PHYSICS_DT,
+            "push_impulse_ns": sum(push["force_n"] * push["steps"] for push in schedule) * PHYSICS_DT,
+            "pushes_scheduled": len(schedule),
+            "push_steps_each": ", ".join(str(push["steps"]) for push in schedule),
             "push_peak_speed_mps": peak_push_speed,
             "base_path": base_path,
             "base_mass_kg": base_mass_kg,
@@ -646,14 +726,16 @@ def walk_smoke(
         }
     )
     run.check("policy initialised and stepped", ready and state["t"] > SETTLE_S)
-    if push_n > 0:
-        run.check("push applied", state["push_steps"] > 0)
+    if schedule:
+        run.check("push applied", all(push["steps"] > 0 for push in schedule))
     if patch_enabled:
         run.add_result("entered_patch_at_s", entered_patch_at_s if entered_patch_at_s is not None else -1.0)
         run.check("Spot's base entered the slippery strip", entered_patch_at_s is not None)
     run.check("did not fall", fell_at_s is None)
     if abs(speed_mps) > 0.1:
-        expected = sense["cmd_dist"]  # what was actually commanded, which is less if a reflex slowed the robot
+        expected = sense[
+            "cmd_dist"
+        ]  # what was actually commanded, which is less if a reflex slowed the robot
         run.check(
             "moved in the commanded direction", dx * math.copysign(1.0, speed_mps) > 0.3 * abs(expected)
         )

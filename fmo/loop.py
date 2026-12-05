@@ -232,13 +232,14 @@ def fit_adapter(case, cases, run_case, memory_dir=MEMORY_DIR, budget=12, variant
     return {"ok": False, "reason": "the adapter did not pass the gate", "rejected": rejected, **found}
 
 
-def apply_lessons(case, new_lessons, cases, run_case, memory_dir=MEMORY_DIR):
+def apply_lessons(case, new_lessons, cases, run_case, memory_dir=MEMORY_DIR, *, started=None):
     """Test several lessons together as one candidate, and publish them if the gate passes.
 
     For a fix that needs more than one change at once, such as adding an in-run rule and
     lifting a speed cap that the rule makes unnecessary. `case` is the failure being fixed.
+    Pass the monotonic start time when candidate runs were dispatched earlier.
     """
-    started = time.monotonic()
+    started = time.monotonic() if started is None else started
     memory = load_active(memory_dir)
     journal = Journal(memory_dir)
     run_case = traced(run_case, journal)

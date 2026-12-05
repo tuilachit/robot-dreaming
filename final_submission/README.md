@@ -12,7 +12,7 @@ console (`https://console.antioch.com/scenarios/<run id>?org_id=org_HnzN6KJUhcYp
 | 0:20–0:45 | Problem: robots repeat failures; fixes break old cases | `02` (to record) |
 | 0:45–1:45 | The loop: failure, model proposal, gate on every case, publish | `03` (to record) |
 | 1:45–2:20 | Proof: same push without and with memory; then the gust | `04`, `05` |
-| 2:20–2:45 | How it is built, and what is not solved yet (case_001) | `06` (to record) |
+| 2:20–2:45 | How it is built, and what is not solved yet (case_001) | `06` |
 | 2:45–3:00 | Close: memory timeline v0 → v1 → v2 | `06` |
 
 ## Clips
@@ -27,6 +27,16 @@ console (`https://console.antioch.com/scenarios/<run id>?org_id=org_HnzN6KJUhcYp
 | `clips/05_generalise_gust_before_after.mp4` | Side by side, 1920x1080: a 250 N wind gust held for 1.5 s. No memory falls at 4.90 s; memory v2 stays up | `65de58d887cf4b15ae3f398440b2cf51` vs `002d6c31e62b400590a6861535c4c041` |
 | `clips/05a_gust_no_memory.mp4` | The gust without memory alone | `65de58d887cf4b15ae3f398440b2cf51` |
 | `clips/05b_gust_memory_v2.mp4` | The gust with memory v2 alone; the reflex fires at 3.10 s | `002d6c31e62b400590a6861535c4c041` |
+
+| `clips/06_diagram_and_timeline.mp4` | 26 s: the loop diagram builds up step by step (14 s), then the memory timeline v0 → v1 → v2, what carried over and what is not solved (12 s) | from `memory/MEMORY_CARD.md` and `memory/journal.jsonl` |
+| `clips/06a_diagram.png`, `clips/06b_timeline.png` | Still images of both, for slides | — |
+
+Facts for the voice-over on `06`: v1 (max speed 0.7 m/s) was proposed by the
+OpenAI model (journal E000033). v2 (the sideways reflex) was found by a search
+over a sensed signal and checked on 6 dreamed pushes (E000073), not proposed by
+the model; then the gate passed it 4 of 4. Say so if asked. Rebuild the clip
+with `uv run --with imageio-ffmpeg python final_submission/make_diagram_clip.py`
+after the memory changes; its numbers are typed in, not read live.
 
 Facts for the voice-over on `05`: the brain never saw a gust. Every push in its
 journal and in the saved cases lasted 0.2 s; this one is a quarter of the force
@@ -48,7 +58,6 @@ walks on 4.0 m.
 - `03`: the brain loop running (`uv run python -m fmo.demo ...` with an
   OpenAI key in `.env`), then `memory/MEMORY_CARD.md`: the rule in force, its
   4/4 gate proof, and the table of rejected tries.
-- `06`: a simple diagram of the parts, and the memory timeline.
 
 ## Make another side-by-side
 

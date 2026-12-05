@@ -155,3 +155,42 @@ def test_dream_moves_a_rule_to_the_measured_edge_of_the_hazard(memory_dir):
     memory = load_active(memory_dir)
     assert memory["version"] == 2 and memory["rules"][0]["when"]["below"] == 0.325
     assert "dream on" in report.render(memory_dir)
+
+
+def _stub_rows(frictions, speeds):
+    memory = {"settings": dict(DEFAULT_SETTINGS), "rules": []}
+    rows = []
+    for friction in frictions:
+        for speed in speeds:
+            case = {**ICE, "sabotage": {"type": "low_friction", "params": {"friction": friction}}}
+            memory["settings"]["max_speed"] = speed
+            rows.append({"friction": friction, "push_n": 0.0, "speed_mps": speed,
+                         "fell": int(stub_run_case(case, memory)["result"] == "fall")})
+    return rows
+
+
+def test_learned_layer_slows_the_robot_only_where_it_is_risky(memory_dir):
+    from fmo import head
+
+    rows = _stub_rows([0.05, 0.1, 0.2, 0.4, 0.7, 1.0], [0.2, 0.4, 0.6, 0.8, 1.0])
+    holdout = _stub_rows([0.15, 0.85], [0.3, 0.9])  # conditions it never trained on
+    outcome = loop.fit_head(rows, [PLAIN, ICE], stub_run_case, memory_dir, holdout=holdout)
+    assert outcome["ok"], outcome
+    assert outcome["holdout_accuracy"] == 1.0
+    memory = load_active(memory_dir)
+    assert memory["rules"] == [] and memory["head"]["trained_on"] == 30
+    assert settings_for_case(memory, ICE)["max_speed"] <= 0.5  # slow on ice, with no rule written
+    assert settings_for_case(memory, PLAIN)["max_speed"] >= 0.9  # still fast on normal ground
+    assert stub_run_case(ICE, memory)["result"] == "pass"
+    assert stub_run_case(PLAIN, memory)["result"] == "pass"
+    assert head.safe_speed(memory["head"], {"friction": 1.0}, cap=0.5) <= 0.5  # never above the cap
+
+
+def test_runs_are_recorded_as_training_rows(tmp_path):
+    from fmo import head
+
+    recording = head.record_runs(stub_run_case, tmp_path / "runs.jsonl")
+    stub_run_case.calls = []
+    recording(ICE, {"settings": dict(DEFAULT_SETTINGS), "rules": []})
+    assert head.load_runs(tmp_path / "runs.jsonl") == [
+        {"case_id": "case_001", "friction": 0.1, "push_n": 0.0, "speed_mps": 1.0, "result": "fall", "fell": 1}]

@@ -18,6 +18,7 @@ from fmo.memory import (
     publish,
     save_lessons,
     save_rules,
+    with_head,
     with_lesson,
     with_rules,
 )
@@ -96,3 +97,27 @@ def consolidate(cases, run_case, memory_dir=MEMORY_DIR, use_model=None):
     save_rules(published["rules"], memory_dir)
     report.record(published["version"], check["results"], f"{len(rules)} rule(s) from {len(covered)} lesson(s)", memory_dir)
     return {"ok": True, "rules": rules, "version": published["version"]}
+
+
+def fit_head(rows, cases, run_case, memory_dir=MEMORY_DIR, holdout=()):
+    """Train the small learned layer on run outcomes, and publish it if it passes the gate.
+
+    `rows` are run outcomes ({friction, push_n, speed_mps, fell}). `holdout` are rows
+    it does not train on, used only to report how well it predicts unseen conditions.
+    """
+    from fmo import head as layer
+
+    memory = load_active(memory_dir)
+    try:
+        weights = layer.train(rows)
+    except ValueError as error:
+        return {"ok": False, "reason": str(error)}
+    scores = {"train_accuracy": layer.accuracy(weights, rows), "holdout_accuracy": layer.accuracy(weights, holdout),
+              "holdout_rows": len(holdout)}
+    baseline = gate.baseline(memory, cases, run_case, memory_dir)
+    check = gate.verify(with_head(memory, weights), cases, run_case, baseline)
+    if not check["ok"]:
+        return {"ok": False, "reason": f"the learned layer broke {check['broke']}", **scores}
+    published = publish(with_head(memory, weights), memory_dir)
+    report.record(published["version"], check["results"], f"learned layer trained on {len(rows)} runs", memory_dir)
+    return {"ok": True, "version": published["version"], "head": weights, **scores}

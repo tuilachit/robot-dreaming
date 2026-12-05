@@ -49,7 +49,9 @@ defaults.
 - A rule's `set` overrides `settings` while its `when` condition is true. `when`
   has a `signal` (`friction`, `push_n`, `speed_mps` or `turn_rate`) and exactly
   one of `below` or `above`.
-- `head` is the path to the small network's weights, or null.
+- `head` is null, or the weights of the small learned layer, stored inline. When
+  it is set, `settings_for_case` also lowers `max_speed` to the fastest speed
+  the layer predicts is safe. It never raises it.
 
 Do not parse this file yourself. Use `fmo.memory`:
 

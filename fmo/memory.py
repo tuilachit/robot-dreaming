@@ -109,7 +109,20 @@ def settings_for_case(memory, case):
     conditions the case is known to set up. Replace this with
     `effective_settings` on live sensed values once the command layer exists.
     """
-    return effective_settings(memory, case_signals(case))
+    signals = case_signals(case)
+    settings = effective_settings(memory, signals)
+    if memory.get("head"):
+        from fmo.head import safe_speed  # The learned layer can only lower the speed.
+
+        settings["max_speed"] = safe_speed(memory["head"], signals, cap=settings["max_speed"])
+    return settings
+
+
+def with_head(memory, head):
+    """A copy of memory with the learned layer's weights attached. Nothing is published."""
+    candidate = copy.deepcopy(memory)
+    candidate["head"] = head
+    return candidate
 
 
 def with_lesson(memory, lesson):

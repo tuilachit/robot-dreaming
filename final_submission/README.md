@@ -30,6 +30,9 @@ console (`https://console.antioch.com/scenarios/<run id>?org_id=org_HnzN6KJUhcYp
 | `clips/05b_gust_memory_v2.mp4` | The gust with memory v2 alone; the reflex fires at 3.10 s | `002d6c31e62b400590a6861535c4c041` |
 
 | `clips/07_long_walk_three_hits.mp4` | 15 s side by side: one 14 s walk with three hits (1000 N shove from the left at 3 s, 250 N gust from the left at 7-8.5 s, 1000 N shove from the right at 11 s). No memory falls at 3.38 s; memory v2 stays up through all three | `6331bb75b5d145d2819e5f7afe64b00d` vs `36f256c41f884995b2fadeb28aec62f4` (branch `sim/multi-push`) |
+| `clips/07a_long_walk_no_memory.mp4`, `clips/07b_long_walk_memory_v2.mp4` | The two long-walk runs on their own (14 s); `07b` is the success walk alone | `6331bb75…`, `36f256c4…` |
+| `clips/08_fails_then_one_long_success.mp4` | 33 s: card, then each hit alone without memory (shove from the left falls at 3.38 s, gust falls at 4.90 s, shove from the right falls at 3.48 s), card, then the full 14 s memory v2 walk standing through all three | `3845dfd2`, `65de58d8`, `2eb3a371`, `36f256c4` |
+| `clips/08a_right_shove_no_memory.mp4` | 1000 N shove from the right, no memory: falls at 3.48 s | `2eb3a37169054660a3a68b40a0952ca1` |
 | `clips/06_diagram_and_timeline.mp4` | 26 s: the loop diagram builds up step by step (14 s), then the memory timeline v0 → v1 → v2, what carried over and what is not solved (12 s) | from `memory/MEMORY_CARD.md` and `memory/journal.jsonl` |
 | `clips/06a_diagram.png`, `clips/06b_timeline.png` | Still images of both, for slides | — |
 

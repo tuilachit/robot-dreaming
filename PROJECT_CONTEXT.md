@@ -1,15 +1,16 @@
 # Fool Me Once: project context
 
-Read this before helping on this repo. It gives you the idea, the plan and the
-shared conventions. Details that are not written here are yours to work out with
-your human.
+Read this before helping on this repo. It gives you the idea, what is built,
+what real runs have shown, and the shared conventions. Details that are not
+written here are yours to work out with your human.
+
+Last updated: Saturday 5 December 2026, about 2:30pm Sydney time.
 
 ## The event
 
-We are a team of four (mechatronics, AI and robotics) at the Alloy Robotics |
-OpenAI Physical AI Hackathon in Sydney, Saturday 5 December 2026. We work in
-simulation only. Submissions close at 6:30pm sharp, and we aim to submit by
-6:00pm.
+We are a team of four at the Alloy Robotics | OpenAI Physical AI Hackathon in
+Sydney, Saturday 5 December 2026. We work in simulation only. Submissions close
+at 6:30pm sharp, and we aim to submit by 6:00pm.
 
 The brief: "The robotics stack is complicated and fragmented. Find a piece that
 is missing and build it." It asks for something built for the people who make,
@@ -19,12 +20,13 @@ Scoring is out of 10 each for fun, problem worth solving, degree of difficulty
 and live demo. The top 10 teams are picked from a 3-minute video on the first
 three, so the video decides the finals. We also want two sponsor prizes:
 
-- Best Use of Antioch: a full sense-think-act loop in simulation (not waypoint
-  following), with policies evaluated in Antioch.
+- Best Use of Antioch: a full sense-think-act loop in simulation, with policies
+  evaluated in Antioch.
 - Best Use of Alloy: runs logged and compared in Alloy.
 
-We submit a one-sentence description, a repo link, and an unlisted YouTube video.
-The README must list the AI tools we used. Anything mocked must be labelled.
+We submit a one-sentence description, a repo link, and an unlisted YouTube
+video. The README must list the AI tools we used. Anything mocked must be
+labelled.
 
 ## The idea
 
@@ -35,133 +37,170 @@ can rerun it exactly, and nothing stops the same failure next week. We are
 building the loop that turns each failure into a permanent test and a verified
 fix.
 
-The loop, step by step:
+The robot is Spot, walking in Antioch with the flat-terrain walking policy that
+ships with Isaac Sim. That policy is frozen. We never retrain it.
 
-1. Run. A legged robot walks to a goal in simulation, using a pre-trained
-   walking policy.
-2. Sabotage. We break the run: an obstacle dropped after the robot has planned,
-   a slippery patch, a shove, a sharp turn or a slope.
-3. Fail and log. The robot falls, collides or times out. The whole run is logged.
-4. Save a case. The exact setup (robot, seed, start, goal, sabotage and its
-   timing, how it failed) is saved as a small case file that anyone can rerun.
-5. Diagnose. An OpenAI model reads the log and proposes a lesson.
-6. Verify. We rerun the failed case with the lesson, plus every older case. The
-   lesson is kept only if it fixes the failure and breaks nothing else.
-7. Remember. The verified lesson goes into the robot's memory. The next run
-   loads the memory and passes.
+The loop:
 
-A lesson changes how the robot is commanded, not how its legs balance. Examples
-of settings a lesson can change: top speed, turn speed cap, how often it replans,
-margin around obstacles, speed on low friction, and how long it settles after a
-push. The model picks from settings we wrote. It does not invent motor skills.
+1. Run. Spot walks forward for a set time.
+2. Sabotage. We break the run. The sabotage that works is a sideways push.
+3. Fail and log. Spot falls, or does not cover the distance. The run is logged.
+4. Save a case. The exact setup is saved as a small case file that anyone can
+   rerun, and the log becomes rows in a training-data table.
+5. Diagnose. An OpenAI model reads the rows and proposes a change to memory.
+6. Verify. We rerun the failed case with the change, plus every older case. The
+   change is kept only if it fixes the failure and breaks nothing that passed.
+7. Remember. The verified change is published to memory. The next run loads it.
 
-## Dreaming
+## Two memories, joined by dreaming
 
-This is the part we think is new, and it is our headline. Between runs the robot
-"dreams" in simulation:
+- Long-term memory is `memory/active.json`: settings, rules and a few trained
+  numbers. It is loaded at the start of every run. Its job is that a past
+  failure never comes back.
+- Short-term memory is what the robot senses in the last moments of the current
+  run. Its job is to correct in the moment. This is being built now (see "In
+  progress").
+- Dreaming is the bridge. Between runs, the robot replays its failures with
+  variations and consolidates what it finds into long-term memory.
 
-1. Replay with variation. It reruns its failures with small changes, such as a
-   steeper slope, a later shove or a different seed, to find where each lesson
-   stops working.
-2. Consolidate. An OpenAI model merges one-off lessons into general rules with
-   conditions, such as "when friction is low, cap the speed".
-3. Verify and publish. The full set of cases runs again. If everything passes,
-   the new memory is published and the next run loads it.
+The verify gate is what makes "never forgets" a real claim: every saved failure
+is replayed before any change to memory is published.
 
-A dream can update three things, in this build order:
+## How memory changes what the robot does
 
-1. Rules. Settings with conditions. This is the baseline and must work.
-2. A hazard map. Places where the robot has failed before. Build if time allows.
-3. A small network near the output, trained on the dream's results. For example,
-   it predicts the chance of a fall in the next second, and the command layer
-   slows down when that is high. This is a stretch goal. It is published only if
-   the full set of cases passes with it. If it is not ready, the robot runs on
-   rules alone.
+Memory reaches the robot in three ways:
 
-The walking policy itself stays frozen. We do not retrain it today. Retraining
-it is the roadmap, not the demo.
+1. The command. `max_speed` and `turn_speed_cap` change the speed command fed
+   into the walking policy.
+2. The output adapter. Four numbers (`adapt_stance`, `adapt_hip`, `adapt_knee`,
+   `adapt_gain`) change only the bias and gain of the walking policy's last
+   layer, so the joint targets coming out shift. Every other weight stays as
+   shipped. The adapter is trained by search over real runs, not by gradients.
+3. Rules. "When a signal is above or below a threshold, set these settings."
+   Rules decide which of the above apply in which conditions.
+
+Today rules are matched before the run against the conditions the case is known
+to set up (for example, the push force). That is a stand-in for sensing, and it
+is labelled as one in the code.
+
+## What real runs have shown
+
+All of these are real Antioch runs, not the fake simulator.
+
+- Low friction does not make Spot fall. Friction 0.05 and 0.2 both pass at
+  0.3 and 1.0 m/s. We do not know why yet.
+- A sideways push does. 400 N passes at every speed tried. 800 N at 1.0 m/s
+  makes Spot fall at 3.976 s, and it is the same every time.
+- First real fix, on `case_004` (800 N push). The model proposed a 0.4 m/s cap.
+  The gate rejected it: Spot stayed up but went nowhere, and the plain-walk case
+  no longer covered its distance. The model then proposed 0.7 m/s, which passed
+  and was published as memory version 1. The suite is 3 of 4 under version 1.
+  `case_004` passes by 0.01 m (1.01 m against a 1.0 m minimum), which is thin.
+- The output adapter works on real physics. At full speed, 800 N: stance +0.1
+  rad passes, stance +0.2 and +0.3 fall, gain 1.2 passes, gain 0.8 falls.
+- The gate caught a bad adapter. On `case_002` (1000 N), hip +0.1 passes, but it
+  makes `case_004` fall, so it was rejected. Nothing was published. That offset
+  also changes how far Spot walks, so it is not a pure balance fix.
+- The first adapter search scored every fall the same, so it was closer to
+  eight single probes than a search. The scoring is being fixed.
+
+## What is built, and where
+
+`main` has the starter, this file, the task files, `CONTRACTS.md`, the
+`walk_smoke` scenario with the timed push and the follow-camera video, and the
+first version of the robot brain.
+
+Branch `brain/behaviour` has everything below. It is not merged to `main` yet.
+
+- `sim/walk.py`: the `walk_smoke` scenario. Parameters include `speed_mps`,
+  `turn_rate`, `duration_s`, `friction`, the push (`push_n`, `push_at_s`,
+  `push_duration_s`, `push_dir_deg`) and the four adapter numbers. A fall is the
+  base below 0.25 m or tilted more than 60 degrees.
+- `fmo/runner.py`, `fmo/cases.py`, `fmo/process.py`, `fmo/dream.py`,
+  `fmo/fake_sim.py`, `fmo/alloy_upload.py`: failure to training data. `run_case`
+  runs one case with one memory on Antioch and returns pass, fall or timeout.
+- `fmo/memory.py`: settings, rules and publishing.
+- `fmo/diagnose.py`, `fmo/llm.py`: the OpenAI model (`gpt-6.2-astra`) proposes a
+  change. There is an offline fallback, labelled as one.
+- `fmo/verify.py`: the gate.
+- `fmo/loop.py`: `fix_failure`, `fit_adapter`, `consolidate`, `fit_head`.
+- `fmo/adapter.py`: the adapter search.
+- `fmo/sharpen.py`: dream on a rule. It sweeps the rule's signal and moves the
+  threshold to the measured edge of the hazard.
+- `fmo/head.py`: one logistic layer that predicts a fall and can only lower the
+  speed. Not trained on real runs yet.
+- `fmo/report.py`, `fmo/demo.py`: the scoreboard and the command that runs the
+  whole loop on one case.
+- `cases/`: four cases. 001 low friction (passes), 002 push 1000 N, 003 plain
+  walk with a 3 m minimum, 004 push 800 N.
+
+Not committed yet, on a working copy of `brain/behaviour`:
+
+- The memory framework. `fmo/journal.py` is one append-only log of every run,
+  failure, proposal, gate result and publish, with links between them.
+  `fmo/evidence.py` answers questions from it: what was tried on a case, what
+  supports a change, how a version came to be. `fmo/card.py` writes a readable
+  memory card. `docs/memory-framework.md` explains it.
+
+## In progress
+
+- In-run sensing. Rules that test what the robot can sense itself (sideways
+  speed, tilt, how fast it is tipping) and fire mid-walk, so the robot corrects
+  at the moment of the push. Not confirmed on real runs yet. The open question
+  is whether the reaction is fast enough: the push lasts 0.2 s and the fall
+  comes about 1 s after it starts.
+- Feeding the journal's "tried and rejected" list to the diagnosis model, so it
+  does not propose something already disproved.
+- A real dream: a sweep over push force with and without a fix, to show where
+  the fix holds.
 
 ## What we measure
 
-- Time to fix: from a failure to a verified lesson.
+- Time to fix: from a failure to a verified change.
 - A scoreboard: pass or fail for every saved case, for each memory version.
-- Repeat failures: how often the robot fails a case it has a lesson for. The
+- Repeat failures: how often the robot fails a case it has a fix for. The
   target is zero.
 
-The demo moment: the robot fails on a sabotage, dreams, then passes the same
-sabotage, with the scoreboard showing that nothing older broke. We show the
-failures honestly, including any that the loop could not fix.
-
-## How it is built
-
-- Simulation runs on Antioch (cloud Isaac Sim 6, Isaac Lab 3) through scenarios
-  in `sim/`. Read `docs/` and the Antioch skills in `.claude/skills/` first.
-- The walking policy is one shipped with Isaac Sim, in
-  `isaacsim.robot.policy.examples.robots` (H1, Spot, Go2 or Anymal flat terrain
-  policies). We have not yet confirmed that it loads on Antioch, and we have not
-  chosen the robot. That is the first thing to test.
-- Our code is a command layer on top of the walking policy. Each step it senses,
-  decides, and outputs forward speed, sideways speed and turn rate. Lessons,
-  rules, the hazard map and the small network all act here.
-- One scenario, working name `walk_to_goal`, takes a robot, a case file and a
-  memory file, and reports three checks: reached goal, did not fall, no
-  collision.
-- Runs and failure data are logged to Alloy (aus.usealloy.ai). It reads MCAP
-  recordings and has a Python SDK. How we upload is not decided.
-
-The layout in the repo. `README.md` has the owners and `CONTRACTS.md` has the
-shapes that more than one person depends on:
-
-- `sim/`: scenarios, sabotages and the command layer. Simulation pair.
-- `fmo/`: the robot brain package. Case files, processing, dreaming, diagnosis,
-  the verify gate, the report and the small network. Luke and Roy.
-- `cases/`: one JSON file per saved failure. Roy.
-- `memory/`: lessons, rules and `active.json`, which is the file the robot loads
-  each run. Luke.
-- `data/`, `outputs/`: the training table and run logs. Not committed.
+We show failures honestly, including any that the loop could not fix. Today
+that includes `case_002`, which still falls.
 
 ## Platform facts that will bite you
 
-- The team shares one GPU session at a time. Keep runs short, reuse a warm
-  session, and use `--no-stream` for batches.
-- `antioch.yaml` is local and not committed. It is created from
-  `antioch.example.yaml`, which already syncs `fmo`, `cases` and `memory`. If
-  yours is older, copy those entries across, or the cloud run will not see them.
+- The account runs one simulation at a time. Runs queue. Asking for parallel
+  runs does not help.
+- A cold start takes about 13 minutes. A warm run takes about 22 seconds. Keep
+  the session warm.
+- Video is on by default in `walk_smoke` and saves about 25 MB of frames per
+  run. Use `video=false` for gates, searches and dreams.
+- In `--set`, a comma means a grid of runs, so a value cannot contain a comma.
+- `antioch.yaml` is local and not committed. It must sync `sim`, `fmo`, `cases`
+  and `memory`, or the cloud run will not see them.
 - Simulator imports must stay inside the scenario function.
 - Isaac Sim quaternions are WXYZ. Isaac Lab uses XYZW.
+- Alloy reads MCAP recordings, not JSON lines.
 - Antioch access ends on Sunday 6 December. Download any run we need for the
   video before then.
+- The OpenAI key lives only in `.env`, which is not committed. Never print it.
 
-## Plan for the day
+## Plan for the rest of the day
 
-- First hour: smoke test. Load one walking policy on Antioch, walk forward for
-  five seconds, record the pose and save an image.
-- By 2:30pm: the kill test. Find at least two sabotages where the default
-  settings fail reliably and a different setting passes reliably. If we cannot,
-  we fall back to an arm version of the same loop (a block moved after the arm
-  has seen it).
-- By 3:30pm: one sabotage goes through the whole loop.
-- By 4:30pm: three sabotages, the scoreboard, and a first dream.
+- Get one fix that holds at full speed, either the adapter or a sensed rule,
+  through the gate.
+- Run one real dream and keep its pass and fall map.
 - 5:00pm: stop adding features and record the video.
 - 6:00pm: submit.
 
 ## Who does what
 
-The team works as two pairs.
+- Simulation (Yogesh and one more): `sim/walk.py`, the sabotages and the video.
+- Roy: failure to training data. Case files, processing run logs, the training
+  table, dream variations, `run_case` and Alloy. See `TASKS_ROY.md`.
+- Luke: training data to behaviour. Diagnosis, rules, the gate, publishing
+  memory, the scoreboard, the adapter, dream sharpening and the memory
+  framework. See `TASKS_LUKE.md`.
 
-- Simulation pair: the walking policy on Antioch, the `walk_to_goal` scenario,
-  the sabotages, the command layer that reads memory, and the run log.
-- Luke and Roy: the robot brain.
-  - Roy: failure to training data. Case files, processing run logs, the
-    training-data table, the dream's variations, `run_case` and Alloy upload.
-    See `TASKS_ROY.md`.
-  - Luke: training data to behaviour. Diagnosis, rules, the verify gate,
-    publishing memory, the scoreboard and the small network. See
-    `TASKS_LUKE.md`.
-
-Until the simulation works, the robot brain is built against a small fake
-simulator that takes a case and a memory file and returns pass or fail. It must
-be labelled as fake and swapped for real Antioch runs before the video.
+Work on a branch and open a pull request. `CONTRACTS.md` has the shapes that
+more than one person depends on. Tell the owner before changing their file.
 
 ## Out of scope
 
@@ -170,8 +209,8 @@ anything that does not appear in the 3-minute video.
 
 ## Ground rules for agents
 
-- Nothing of the product is built yet. Do not assume a file or function exists.
-  Check first.
+- Check that a file or function exists before you rely on it. Branches differ.
 - One finished loop beats many half-built features.
 - Do not present a mocked or untested result as real.
+- Do not weaken a case to make a fix pass.
 - Do not commit or push unless your human asks.

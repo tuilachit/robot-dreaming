@@ -6,8 +6,12 @@ Antioch, that a velocity command moves the robot, and that a fall is detected.
 `push_dir_deg`) are exposed so the same scenario can be pushed into failure.
 """
 
+import io
 import json
 import math
+import shutil
+import subprocess
+import zipfile
 from pathlib import Path
 
 import antioch
@@ -17,6 +21,8 @@ RENDER_DT = 1 / 50
 SETTLE_S = 1.0  # zero command first, so the robot stands up before walking
 LOG_EVERY_S = 0.1
 FRAME_EVERY_S = 1.0
+VIDEO_FPS = 25  # every second render step (render runs at 50 Hz)
+CAMERA_OFFSET = (-3.5, -3.5, 2.0)  # three-quarter view from behind-right, follows the base
 FALL_HEIGHT_M = 0.25  # Spot's base stands at about 0.5-0.6 m
 FALL_UP_Z = 0.5  # body z-axis tilted more than 60 degrees from vertical
 SENSE_EVERY_STEPS = 10  # sense at 50 Hz, the rate the walking policy runs at
@@ -101,6 +107,9 @@ def walk_smoke(
     reflex: str = antioch.param(
         "", description="Reflex rules applied during the run when the robot senses a condition; see parse_reflex"
     ),
+    video: bool = antioch.param(
+        True, description="Record walk_smoke.mp4 with a camera that follows the robot"
+    ),
 ) -> None:
     import numpy as np
     import torch
@@ -109,8 +118,8 @@ def walk_smoke(
     from isaacsim.core.simulation_manager.impl.isaac_events import IsaacEvents
     from isaacsim.core.utils.viewports import set_camera_view
     from isaacsim.robot.policy.examples.robots import SpotFlatTerrainPolicy
-    from PIL import Image
-    from pxr import UsdLux
+    from PIL import Image, ImageDraw, ImageFont
+    from pxr import PhysxSchema, UsdLux, UsdPhysics
 
     reflexes = parse_reflex(reflex)  # before the scene is built, so a bad rule fails fast
     world = antioch.world()
@@ -147,6 +156,17 @@ def walk_smoke(
     # Articulation has no apply_forces, so the push goes through a RigidPrim on the root link (Spot's body).
     base_path = spot.robot.link_paths[0][0]
     base = RigidPrim(base_path)
+    link_paths = list(spot.robot.link_paths[0])
+    links = RigidPrim(link_paths)  # every link, read for the 3D telemetry view
+    # PhysX averages two touching materials' friction by default, so Spot's feet would hide a slippery
+    # floor. Combine by minimum instead; PhysX uses the higher-priority mode of the pair (average < min <
+    # multiply < max), so a "min" ground material makes `friction` an upper bound on foot grip.
+    friction_materials = []
+    for prim in antioch.stage().Traverse():
+        if prim.HasAPI(UsdPhysics.MaterialAPI):
+            PhysxSchema.PhysxMaterialAPI.Apply(prim).CreateFrictionCombineModeAttr().Set("min")
+            static = UsdPhysics.MaterialAPI(prim).GetStaticFrictionAttr().Get()
+            friction_materials.append(f"{prim.GetPath()}={static}")
     world.reset()
 
     push_dir = np.array([math.cos(math.radians(push_dir_deg)), math.sin(math.radians(push_dir_deg)), 0.0])
@@ -249,6 +269,157 @@ def walk_smoke(
 
     log_path = Path("outputs/walk_smoke.jsonl")
     log_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # run.record_video and ffmpeg are both missing from the pinned engine (0.5.748). Use an ffmpeg
+    # if one can be found; otherwise save captioned JPEG frames in a zip, and make the MP4 locally
+    # with scripts/frames_to_mp4.py.
+    video_path = log_path.with_name("walk_smoke.mp4")
+    frames_zip_path = log_path.with_name("walk_smoke_video_frames.zip")
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        try:
+            import imageio_ffmpeg
+
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except (ImportError, RuntimeError):  # not installed, or no binary for this platform
+            ffmpeg = None
+    video_encoder = ("ffmpeg" if ffmpeg else "jpeg-zip") if video else "off"
+    video_proc = None
+    video_size = None
+    frames_zip = None
+    video_frames = 0
+    video_error = ""
+    next_video_s = 0.0
+    try:
+        font = ImageFont.load_default(size=28)
+    except TypeError:  # Pillow before 10.1 has no sized default font
+        font = ImageFont.load_default()
+
+    def write_video_frame(rgb: "np.ndarray", t: float, fallen: bool) -> None:
+        nonlocal video_proc, video_size, frames_zip, video_frames
+        image = Image.fromarray(rgb)
+        draw = ImageDraw.Draw(image)
+        caption = (
+            f"t {t:5.2f} s   cmd {speed_mps:+.1f} m/s, turn {turn_rate:+.1f} rad/s   friction {friction:g}"
+        )
+        draw.rectangle([0, 0, image.width, 44], fill=(0, 0, 0))
+        draw.text((14, 8), caption, fill=(255, 255, 255), font=font)
+        if push_n > 0 and push_at_s <= t < push_end_s:
+            draw.text(
+                (14, 52), f"PUSH {push_n:.0f} N at {push_dir_deg:.0f} deg", fill=(230, 40, 40), font=font
+            )
+        if fallen:
+            draw.text((14, 90), f"FELL at {fell_at_s:.2f} s", fill=(230, 40, 40), font=font)
+        if video_size is None:
+            video_size = (image.width - image.width % 2, image.height - image.height % 2)
+        image = image.crop((0, 0, *video_size))
+        if ffmpeg:
+            if video_proc is None:
+                video_proc = subprocess.Popen(
+                    [ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"]
+                    + ["-s", f"{video_size[0]}x{video_size[1]}", "-r", str(VIDEO_FPS), "-i", "-"]
+                    + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", "-movflags", "+faststart"]
+                    + [str(video_path)],
+                    stdin=subprocess.PIPE,
+                )
+            video_proc.stdin.write(image.tobytes())
+        else:
+            if frames_zip is None:
+                # JPEGs are already compressed, so store them without deflating again.
+                frames_zip = zipfile.ZipFile(frames_zip_path, "w", compression=zipfile.ZIP_STORED)
+                frames_zip.writestr("fps.txt", str(VIDEO_FPS))
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=88)
+            frames_zip.writestr(f"frame_{video_frames:05d}.jpg", buffer.getvalue())
+        video_frames += 1
+
+    # Rerun telemetry for the console's Telemetry tab. Nothing is recorded unless the scenario logs it,
+    # so draw the robot ourselves: a body box on the base pose, the link origins joined per leg, the
+    # path walked, the push as an arrow and the fall point. Telemetry must never break the walking test,
+    # so the first logging error is kept in `telemetry_error` and logging stops.
+    import rerun as rr
+    import rerun.blueprint as rrb
+
+    logger = antioch.Logger()
+    telemetry_error = ""
+    trail = []
+    link_names = [p.rsplit("/", 1)[-1] for p in link_paths]
+    legs = {}  # e.g. "fl" -> indices of fl_hip, fl_uleg, fl_lleg in link order
+    for i, name in enumerate(link_names[1:], start=1):
+        if "_" in name:
+            legs.setdefault(name.split("_", 1)[0], []).append(i)
+    telemetry = {"pushing": False, "fall_logged": False}
+    try:
+        rr.log("world", rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
+        # Spot's body is about 1.1 m x 0.5 m x 0.2 m; the box marks the base pose, not the exact mesh.
+        rr.log(
+            "world/spot/body",
+            rr.Boxes3D(
+                half_sizes=[[0.55, 0.25, 0.1]],
+                colors=[[240, 190, 30]],
+                fill_mode=rr.components.FillMode.Solid,
+            ),
+            static=True,
+        )
+        if hasattr(run, "set_blueprint"):
+            run.set_blueprint(
+                rrb.Blueprint(
+                    rrb.Horizontal(
+                        rrb.Spatial3DView(origin="/world", name="3D"),
+                        rrb.Vertical(
+                            rrb.Spatial2DView(origin="/camera", name="Camera"),
+                            rrb.TimeSeriesView(origin="/metrics", name="Metrics"),
+                        ),
+                        column_shares=[2, 1],
+                    )
+                )
+            )
+    except Exception as exc:  # noqa: BLE001 - any telemetry failure is reported, never fatal
+        telemetry_error = f"telemetry setup: {exc!r}"
+
+    def log_telemetry(t: float, pos: tuple, quat_xyzw: tuple, up_z: float, fallen: bool, tick: bool) -> None:
+        nonlocal telemetry_error
+        if telemetry_error:
+            return
+        try:
+            logger.value(
+                "world/spot", rr.Transform3D(translation=pos, quaternion=rr.Quaternion(xyzw=quat_xyzw))
+            )
+            link_pos = links.get_world_poses()[0].numpy()
+            strips = [[link_pos[0], *(link_pos[i] for i in idx)] for idx in legs.values()]
+            logger.value("world/legs", rr.Points3D(link_pos, radii=0.03, colors=[[60, 60, 60]]))
+            if strips:
+                logger.value("world/legs/lines", rr.LineStrips3D(strips, radii=0.015, colors=[[60, 60, 60]]))
+            pushing = push_n > 0 and push_at_s <= t < push_end_s
+            if pushing:
+                logger.value(
+                    "world/push",
+                    rr.Arrows3D(
+                        origins=[pos],
+                        vectors=[push_dir * push_n / 500.0],  # 1 m of arrow per 500 N
+                        colors=[[230, 40, 40]],
+                        labels=[f"push {push_n:.0f} N"],
+                    ),
+                )
+            elif telemetry["pushing"]:
+                logger.value("world/push", rr.Clear(recursive=False))
+            telemetry["pushing"] = pushing
+            if fallen and not telemetry["fall_logged"]:
+                logger.value(
+                    "world/fall",
+                    rr.Points3D([pos], radii=0.08, colors=[[230, 40, 40]], labels=[f"fell at {t:.2f} s"]),
+                )
+                telemetry["fall_logged"] = True
+            logger.scalar("metrics/base_height_m", pos[2])
+            logger.scalar("metrics/up_z", up_z)
+            logger.scalar("metrics/push_n", push_n if pushing else 0.0)
+            if tick:
+                trail.append(pos)
+                if len(trail) > 1:
+                    logger.value("world/trail", rr.LineStrips3D([trail], radii=0.01, colors=[[40, 120, 230]]))
+        except Exception as exc:  # noqa: BLE001 - any telemetry failure is reported, never fatal
+            telemetry_error = f"telemetry at {t:.2f} s: {exc!r}"
+
     rows = []
     min_height = math.inf
     min_up_z = math.inf
@@ -279,11 +450,33 @@ def walk_smoke(
                 min_up_z = min(min_up_z, up_z)
                 if fell_at_s is None and (z < FALL_HEIGHT_M or up_z < FALL_UP_Z):
                     fell_at_s = t
-            if t >= next_frame_s:
+            log_telemetry(t, (x, y, z), (qx, qy, qz, w), up_z, fell_at_s is not None, t >= next_log_s)
+            if video:
+                ox, oy, oz = CAMERA_OFFSET
+                set_camera_view(eye=[x + ox, y + oy, oz], target=[x, y, 0.4])
+            want_key = t >= next_frame_s
+            want_video = video and not video_error and t >= next_video_s
+            if want_key or want_video:
                 frame = antioch.capture_viewport()
+                rgb = None
                 if frame is not None and np.asarray(frame).ndim == 3:
-                    frames.append(np.asarray(frame)[..., :3].astype("uint8"))
-                next_frame_s += FRAME_EVERY_S
+                    rgb = np.ascontiguousarray(np.asarray(frame)[..., :3]).astype("uint8")
+                if rgb is not None and not telemetry_error and (want_video or not video):
+                    try:
+                        logger.image("camera/follow" if video else "camera/fixed", rgb)
+                    except Exception as exc:  # noqa: BLE001 - any telemetry failure is reported, never fatal
+                        telemetry_error = f"camera image at {t:.2f} s: {exc!r}"
+                if want_key:
+                    if rgb is not None:
+                        frames.append(rgb)
+                    next_frame_s += FRAME_EVERY_S
+                if want_video:
+                    if rgb is not None and rgb.std() > 1:  # skip blank frames before the first render
+                        try:
+                            write_video_frame(rgb, t, fell_at_s is not None)
+                        except (OSError, ValueError) as exc:
+                            video_error = f"video encoding stopped: {exc}"
+                    next_video_s += 1.0 / VIDEO_FPS
             if t >= next_log_s:
                 commanding = t >= SETTLE_S
                 rows.append(
@@ -307,6 +500,15 @@ def walk_smoke(
                 next_log_s += LOG_EVERY_S
     finally:
         SimulationManager.deregister_callback(callback_id)
+        if video_proc is not None:
+            try:
+                video_proc.stdin.close()
+            except OSError:
+                pass
+            if video_proc.wait(timeout=120) != 0 and not video_error:
+                video_error = f"ffmpeg exited with {video_proc.returncode}"
+        if frames_zip is not None:
+            frames_zip.close()
 
     result = "fall" if fell_at_s is not None else "pass"
     with log_path.open("w") as f:
@@ -322,6 +524,14 @@ def walk_smoke(
         sheet_path = log_path.with_name("walk_smoke_frames.png")
         sheet.save(sheet_path)
         run.add_artifact(str(sheet_path), description=f"Viewport every {FRAME_EVERY_S:g} s, left to right")
+
+    if video_proc is not None and not video_error and video_path.exists():
+        run.add_artifact(str(video_path), description=f"Camera following the base, {VIDEO_FPS} fps")
+    if frames_zip is not None and frames_zip_path.exists():
+        run.add_artifact(
+            str(frames_zip_path),
+            description=f"Captioned video frames, {VIDEO_FPS} fps; make the MP4 with scripts/frames_to_mp4.py",
+        )
 
     ready = state["ready"] and start_xy is not None
     base_mass_kg = float(base.get_masses().numpy().reshape(-1)[0])
@@ -358,6 +568,11 @@ def walk_smoke(
             "peak_side_speed": sense["peak"]["side_speed"],
             "peak_tilt": sense["peak"]["tilt"],
             "peak_tilt_rate": sense["peak"]["tilt_rate"],
+            "video_frames": video_frames,
+            "video_error": video_error,
+            "video_encoder": video_encoder,
+            "telemetry_error": telemetry_error,
+            "friction_materials": ", ".join(friction_materials),
         }
     )
     run.check("policy initialised and stepped", ready and state["t"] > SETTLE_S)

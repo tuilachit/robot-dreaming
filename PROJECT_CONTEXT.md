@@ -106,26 +106,27 @@ failures honestly, including any that the loop could not fix.
 - One scenario, working name `walk_to_goal`, takes a robot, a case file and a
   memory file, and reports three checks: reached goal, did not fall, no
   collision.
-- Runs and failure data are logged to Alloy (aus.usealloy.ai). We have not yet
-  looked at its API.
+- Runs and failure data are logged to Alloy (aus.usealloy.ai). It reads MCAP
+  recordings and has a Python SDK. How we upload is not decided.
 
-Suggested layout, so that our work fits together. Change it if you have a
-reason, but tell the team:
+The layout in the repo. `README.md` has the owners and `CONTRACTS.md` has the
+shapes that more than one person depends on:
 
-- `sim/walk.py`: the scenario.
-- `fmo/`: our Python package. Command layer, case files, diagnosis, the
-  fail-fix-verify loop, dreaming, the report, and the small network.
-- `cases/`: one JSON file per saved failure.
-- `memory/`: lessons, rules, the hazard map, the small network's weights, and
-  `active.json`, which is the file the robot loads each run.
-- `outputs/`: run logs and reports. Not committed.
+- `sim/`: scenarios, sabotages and the command layer. Simulation pair.
+- `fmo/`: the robot brain package. Case files, processing, dreaming, diagnosis,
+  the verify gate, the report and the small network. Luke and Roy.
+- `cases/`: one JSON file per saved failure. Roy.
+- `memory/`: lessons, rules and `active.json`, which is the file the robot loads
+  each run. Luke.
+- `data/`, `outputs/`: the training table and run logs. Not committed.
 
 ## Platform facts that will bite you
 
 - The team shares one GPU session at a time. Keep runs short, reuse a warm
   session, and use `--no-stream` for batches.
-- `antioch.yaml` is local and not committed. Each person must add `fmo`, `cases`
-  and `memory` to its `sync:` list, or the cloud run will not see them.
+- `antioch.yaml` is local and not committed. It is created from
+  `antioch.example.yaml`, which already syncs `fmo`, `cases` and `memory`. If
+  yours is older, copy those entries across, or the cloud run will not see them.
 - Simulator imports must stay inside the scenario function.
 - Isaac Sim quaternions are WXYZ. Isaac Lab uses XYZW.
 - Antioch access ends on Sunday 6 December. Download any run we need for the
@@ -148,21 +149,17 @@ reason, but tell the team:
 
 The team works as two pairs.
 
-- Luke and Roy: robot dreaming. Case files, diagnosis, the fail-fix-verify loop,
-  dreaming (replay with variation, consolidate, verify, publish), memory, the
-  scoreboard and Alloy logging.
-- The other two: simulation and robotics. The walking policy on Antioch, the
-  `walk_to_goal` scenario, the sabotages, the command layer that reads memory,
-  and the run log.
+- Simulation pair: the walking policy on Antioch, the `walk_to_goal` scenario,
+  the sabotages, the command layer that reads memory, and the run log.
+- Luke and Roy: the robot brain.
+  - Roy: failure to training data. Case files, processing run logs, the
+    training-data table, the dream's variations, `run_case` and Alloy upload.
+    See `TASKS_ROY.md`.
+  - Luke: training data to behaviour. Diagnosis, rules, the verify gate,
+    publishing memory, the scoreboard and the small network. See
+    `TASKS_LUKE.md`.
 
-The two halves meet at three files, so agree on these first and tell the other
-pair before changing them:
-
-1. The case file: what the simulation needs to rerun a failure exactly.
-2. The memory file (`memory/active.json`): what the command layer loads.
-3. The run log: what the simulation writes for the dreaming side to read.
-
-Until the simulation works, the dreaming pair builds against a small fake
+Until the simulation works, the robot brain is built against a small fake
 simulator that takes a case and a memory file and returns pass or fail. It must
 be labelled as fake and swapped for real Antioch runs before the video.
 

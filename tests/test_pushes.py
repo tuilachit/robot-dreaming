@@ -12,6 +12,7 @@ from fmo import pushes
 from fmo.cases import scenario_params
 from sim.walk import parse_per_push
 
+STALL = pushes.STALL_LOST_M
 START = {"version": 0, "settings": {"max_speed": 1.0, "turn_speed_cap": 1.0}, "rules": [], "head": None}
 
 
@@ -96,10 +97,31 @@ def test_a_push_the_robot_holds_is_not_a_failure_and_the_reflex_time_is_reported
     assert all(abs(p["lost_m"]) < 0.05 for p in held) and "stayed up" in pushes.describe(held[0])
 
 
-def test_progress_is_measured_along_the_heading_the_robot_had_when_pushed():
+def test_progress_is_measured_along_the_way_the_robot_is_facing():
     run, rows, summary = recording()
     turned = [dict(row, pos=[0.0, row["pos"][0], row["pos"][2]], yaw_rad=math.pi / 2) for row in rows]  # same walk, facing +y
-    assert [p["lost_m"] for p in pushes.per_push(run, turned, summary)] == [p["lost_m"] for p in pushes.per_push(run, rows, summary)]
+    assert [p["lost_m"] for p in pushes.per_push(run, turned, summary)] == pytest.approx(
+        [p["lost_m"] for p in pushes.per_push(run, rows, summary)], abs=0.01)
+
+
+def test_a_push_that_turns_the_robot_and_slides_it_sideways_is_not_a_stall():
+    """Walks at 1 m/s along +x; at 3 s it is shoved 3 m sideways, turned 60 deg, and keeps walking the new way."""
+    rows, x, y, yaw = [], 0.0, 0.0, 0.0
+    for tick in range(101):
+        t = tick / 10
+        if 3.0 < t <= 3.5:
+            y -= 0.6  # the shove: sideways only
+            yaw -= math.radians(12)
+        elif t > 1.0:
+            x, y = x + 0.1 * math.cos(yaw), y + 0.1 * math.sin(yaw)
+        rows.append({"t_s": t, "pos": [x, y, 0.5], "yaw_rad": yaw, "up_z": 1.0, "sensed": {"side_speed": 0.1},
+                     "reflex": [0] if 3.0 < t < 5.0 else [], "upright": True, "phase": "walk"})
+    run = {"scenario_run_id": "r", "params": {"push_n": 800.0, "push_at_s": 3.0, "push_dir_deg": -90.0, "speed_mps": 1.0},
+           "results": {"push_outcomes": "stayed_up"}}
+    (push,) = pushes.per_push(run, rows, {"result": "pass", "fell_at_s": None, "t_s": 10.0})
+    assert push["failure"] is None and push["turned_deg"] == pytest.approx(-60.0, abs=0.1)
+    assert abs(push["lost_m"]) < STALL  # the shove itself costs some ground, far less than a stall
+    assert push["reflex_fired_at_s"] == 3.1 and "turned -60 deg" in pushes.describe(push)
 
 
 def test_a_run_without_per_push_lists_is_read_as_before():

@@ -6,8 +6,12 @@ Antioch, that a velocity command moves the robot, and that a fall is detected.
 `push_dir_deg`) are exposed so the same scenario can be pushed into failure.
 """
 
+import io
 import json
 import math
+import shutil
+import subprocess
+import zipfile
 from pathlib import Path
 
 import antioch
@@ -17,6 +21,8 @@ RENDER_DT = 1 / 50
 SETTLE_S = 1.0  # zero command first, so the robot stands up before walking
 LOG_EVERY_S = 0.1
 FRAME_EVERY_S = 1.0
+VIDEO_FPS = 25  # every second render step (render runs at 50 Hz)
+CAMERA_OFFSET = (-3.5, -3.5, 2.0)  # three-quarter view from behind-right, follows the base
 FALL_HEIGHT_M = 0.25  # Spot's base stands at about 0.5-0.6 m
 FALL_UP_Z = 0.5  # body z-axis tilted more than 60 degrees from vertical
 
@@ -48,6 +54,9 @@ def walk_smoke(
         le=180.0,
         description="Push direction in the ground plane; 0 = +x (forward), 90 = +y (left)",
     ),
+    video: bool = antioch.param(
+        True, description="Record walk_smoke.mp4 with a camera that follows the robot"
+    ),
 ) -> None:
     import numpy as np
     import torch
@@ -56,7 +65,7 @@ def walk_smoke(
     from isaacsim.core.simulation_manager.impl.isaac_events import IsaacEvents
     from isaacsim.core.utils.viewports import set_camera_view
     from isaacsim.robot.policy.examples.robots import SpotFlatTerrainPolicy
-    from PIL import Image
+    from PIL import Image, ImageDraw, ImageFont
     from pxr import UsdLux
 
     world = antioch.world()
@@ -103,6 +112,70 @@ def walk_smoke(
 
     log_path = Path("outputs/walk_smoke.jsonl")
     log_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # run.record_video and ffmpeg are both missing from the pinned engine (0.5.748). Use an ffmpeg
+    # if one can be found; otherwise save captioned JPEG frames in a zip, and make the MP4 locally
+    # with scripts/frames_to_mp4.py.
+    video_path = log_path.with_name("walk_smoke.mp4")
+    frames_zip_path = log_path.with_name("walk_smoke_video_frames.zip")
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        try:
+            import imageio_ffmpeg
+
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except (ImportError, RuntimeError):  # not installed, or no binary for this platform
+            ffmpeg = None
+    video_encoder = ("ffmpeg" if ffmpeg else "jpeg-zip") if video else "off"
+    video_proc = None
+    video_size = None
+    frames_zip = None
+    video_frames = 0
+    video_error = ""
+    next_video_s = 0.0
+    try:
+        font = ImageFont.load_default(size=28)
+    except TypeError:  # Pillow before 10.1 has no sized default font
+        font = ImageFont.load_default()
+
+    def write_video_frame(rgb: "np.ndarray", t: float, fallen: bool) -> None:
+        nonlocal video_proc, video_size, frames_zip, video_frames
+        image = Image.fromarray(rgb)
+        draw = ImageDraw.Draw(image)
+        caption = (
+            f"t {t:5.2f} s   cmd {speed_mps:+.1f} m/s, turn {turn_rate:+.1f} rad/s   friction {friction:g}"
+        )
+        draw.rectangle([0, 0, image.width, 44], fill=(0, 0, 0))
+        draw.text((14, 8), caption, fill=(255, 255, 255), font=font)
+        if push_n > 0 and push_at_s <= t < push_end_s:
+            draw.text(
+                (14, 52), f"PUSH {push_n:.0f} N at {push_dir_deg:.0f} deg", fill=(230, 40, 40), font=font
+            )
+        if fallen:
+            draw.text((14, 90), f"FELL at {fell_at_s:.2f} s", fill=(230, 40, 40), font=font)
+        if video_size is None:
+            video_size = (image.width - image.width % 2, image.height - image.height % 2)
+        image = image.crop((0, 0, *video_size))
+        if ffmpeg:
+            if video_proc is None:
+                video_proc = subprocess.Popen(
+                    [ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"]
+                    + ["-s", f"{video_size[0]}x{video_size[1]}", "-r", str(VIDEO_FPS), "-i", "-"]
+                    + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", "-movflags", "+faststart"]
+                    + [str(video_path)],
+                    stdin=subprocess.PIPE,
+                )
+            video_proc.stdin.write(image.tobytes())
+        else:
+            if frames_zip is None:
+                # JPEGs are already compressed, so store them without deflating again.
+                frames_zip = zipfile.ZipFile(frames_zip_path, "w", compression=zipfile.ZIP_STORED)
+                frames_zip.writestr("fps.txt", str(VIDEO_FPS))
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=88)
+            frames_zip.writestr(f"frame_{video_frames:05d}.jpg", buffer.getvalue())
+        video_frames += 1
+
     rows = []
     min_height = math.inf
     min_up_z = math.inf
@@ -133,11 +206,27 @@ def walk_smoke(
                 min_up_z = min(min_up_z, up_z)
                 if fell_at_s is None and (z < FALL_HEIGHT_M or up_z < FALL_UP_Z):
                     fell_at_s = t
-            if t >= next_frame_s:
+            if video:
+                ox, oy, oz = CAMERA_OFFSET
+                set_camera_view(eye=[x + ox, y + oy, oz], target=[x, y, 0.4])
+            want_key = t >= next_frame_s
+            want_video = video and not video_error and t >= next_video_s
+            if want_key or want_video:
                 frame = antioch.capture_viewport()
+                rgb = None
                 if frame is not None and np.asarray(frame).ndim == 3:
-                    frames.append(np.asarray(frame)[..., :3].astype("uint8"))
-                next_frame_s += FRAME_EVERY_S
+                    rgb = np.ascontiguousarray(np.asarray(frame)[..., :3]).astype("uint8")
+                if want_key:
+                    if rgb is not None:
+                        frames.append(rgb)
+                    next_frame_s += FRAME_EVERY_S
+                if want_video:
+                    if rgb is not None and rgb.std() > 1:  # skip blank frames before the first render
+                        try:
+                            write_video_frame(rgb, t, fell_at_s is not None)
+                        except (OSError, ValueError) as exc:
+                            video_error = f"video encoding stopped: {exc}"
+                    next_video_s += 1.0 / VIDEO_FPS
             if t >= next_log_s:
                 commanding = t >= SETTLE_S
                 rows.append(
@@ -155,6 +244,15 @@ def walk_smoke(
                 next_log_s += LOG_EVERY_S
     finally:
         SimulationManager.deregister_callback(callback_id)
+        if video_proc is not None:
+            try:
+                video_proc.stdin.close()
+            except OSError:
+                pass
+            if video_proc.wait(timeout=120) != 0 and not video_error:
+                video_error = f"ffmpeg exited with {video_proc.returncode}"
+        if frames_zip is not None:
+            frames_zip.close()
 
     result = "fall" if fell_at_s is not None else "pass"
     with log_path.open("w") as f:
@@ -170,6 +268,14 @@ def walk_smoke(
         sheet_path = log_path.with_name("walk_smoke_frames.png")
         sheet.save(sheet_path)
         run.add_artifact(str(sheet_path), description=f"Viewport every {FRAME_EVERY_S:g} s, left to right")
+
+    if video_proc is not None and not video_error and video_path.exists():
+        run.add_artifact(str(video_path), description=f"Camera following the base, {VIDEO_FPS} fps")
+    if frames_zip is not None and frames_zip_path.exists():
+        run.add_artifact(
+            str(frames_zip_path),
+            description=f"Captioned video frames, {VIDEO_FPS} fps; make the MP4 with scripts/frames_to_mp4.py",
+        )
 
     ready = state["ready"] and start_xy is not None
     base_mass_kg = float(base.get_masses().numpy().reshape(-1)[0])
@@ -192,6 +298,9 @@ def walk_smoke(
             "push_peak_speed_mps": peak_push_speed,
             "base_path": base_path,
             "base_mass_kg": base_mass_kg,
+            "video_frames": video_frames,
+            "video_error": video_error,
+            "video_encoder": video_encoder,
         }
     )
     run.check("policy initialised and stepped", ready and state["t"] > SETTLE_S)

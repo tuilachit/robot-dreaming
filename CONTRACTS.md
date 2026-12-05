@@ -31,6 +31,20 @@ A case can also be a whole episode in one run (see `cases/case_005.json`):
 
 - `sabotage.params.push_times`: a list of push start times, in place of
   `push_at_s`. Every push has the same force, direction and length.
+- `sabotage.params.push_dirs` and `push_forces`: optional lists beside
+  `push_times`, one value per push (`examples/three_pushes.json`). `push_dirs`
+  replaces `push_dir_deg` and is measured from the robot's heading when that
+  push starts: 90 is the robot's left, -90 its right, 180 a head-on push from
+  the front. A fall and a stand-up turn the robot, and `push_dir_deg` is in the
+  world frame, so without `push_dirs` a second push "at 90" is no longer a push
+  to the robot's left. The run's results gain `push_dirs`, `push_forces`,
+  `push_frame` and `push_world_dirs`; the summary line of `walk_smoke.jsonl`
+  gains `pushes` (per push: time, direction, force, outcome, heading).
+- `fmo.pushes` reads a finished run and reports every push on its own. A push
+  that ended in a fall, or that the robot survived but which cost it 1 m or
+  more of forward progress in the next 3 s (a stall), is saved as a
+  single-push case under `outputs/<run id>/observed_cases/`. Nothing is added
+  to `cases/` by this.
 - `recover: true`: after a fall the robot is stood back up where it fell and
   walks on. This is a simulator reset standing in for an operator. It is not a
   get-up skill of the walking policy.

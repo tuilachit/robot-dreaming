@@ -7,7 +7,11 @@ Antioch, that a velocity command moves the robot, and that a fall is detected.
 
 Three further parameters make one run a whole episode:
 
-- `push_times` gives several pushes, e.g. `3.0|9.0` (same force, direction and length).
+- `push_times` gives several pushes, e.g. `3.0|9.0` (same length). `push_dirs` (`90|-90|180`) and
+  `push_forces` (`800|600`) give each push its own direction and force; empty = `push_dir_deg` / `push_n`.
+  `push_dirs` are relative to the robot's heading when the push starts (90 = its left, -90 = its right,
+  180 = head-on from the front), because a fall and a stand-up turn the robot. `push_dir_deg` alone is in
+  the world frame, unchanged: after a fall a second push at "90" is no longer a push to the robot's left.
 - `recover` stands the robot back up where it fell. This is a simulator reset standing
   in for an operator who picks the robot up. It is not a get-up behaviour of the policy.
 - `learn` is the robot's short-term memory: after a fall it works out which sensed
@@ -105,6 +109,21 @@ def parse_push_times(text: str, push_at_s: float) -> list[float]:
     if not times or any(t < 0 for t in times) or sorted(set(times)) != times:
         raise ValueError(f"bad push_times {text!r}: times must be positive and increasing")
     return times
+
+
+def parse_per_push(text: str, count: int, default: float, low: float, high: float, name: str) -> list[float]:
+    """One value per push from `90|-90|180`. Empty means every push uses `default` (the single-value parameter)."""
+    if not text.strip():
+        return [default] * count
+    try:
+        values = [float(piece) for piece in text.split("|") if piece.strip()]
+    except ValueError as error:
+        raise ValueError(f"bad {name} {text!r}: {error}") from None
+    if len(values) != count:
+        raise ValueError(f"bad {name} {text!r}: {len(values)} values for {count} pushes")
+    if any(not low <= value <= high for value in values):
+        raise ValueError(f"bad {name} {text!r}: each value must be between {low} and {high}")
+    return values
 
 
 def parse_learn(text: str) -> list[dict]:
@@ -278,6 +297,14 @@ def walk_smoke(
     push_times: str = antioch.param(
         "", description="Several pushes: start times joined by |, e.g. 3.0|9.0. Empty = one push at push_at_s"
     ),
+    push_dirs: str = antioch.param(
+        "",
+        description="A direction per push in push_times, deg from the robot's heading (90 = its left, 180 = head-on),"
+        " joined by |, e.g. 90|-90|180. Empty = push_dir_deg (world frame) for every push",
+    ),
+    push_forces: str = antioch.param(
+        "", description="A force per push in push_times, N, joined by |, e.g. 800|600. Empty = push_n for every push"
+    ),
     recover: bool = antioch.param(
         False, description="After a fall, stand the robot back up where it fell (a simulator reset) and walk on"
     ),
@@ -300,6 +327,8 @@ def walk_smoke(
 
     reflexes = parse_reflex(reflex)  # before the scene is built, so a bad rule fails fast
     starts = parse_push_times(push_times, push_at_s) if push_n > 0 else []
+    dirs = parse_per_push(push_dirs, len(starts), push_dir_deg, -180.0, 180.0, "push_dirs")
+    forces = parse_per_push(push_forces, len(starts), push_n, 0.0, 5000.0, "push_forces")
     memory = ShortTermMemory(parse_learn(learn)) if learn.strip() else None
     world = antioch.world()
     world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
@@ -351,9 +380,23 @@ def walk_smoke(
             friction_materials.append(f"{prim.GetPath()}={grip}")
     world.reset()
 
-    push_dir = np.array([math.cos(math.radians(push_dir_deg)), math.sin(math.radians(push_dir_deg)), 0.0])
-    push_force = (push_n * push_dir).reshape(1, 3)
-    pushes = [{"at_s": start, "outcome": "pending", "steps": 0} for start in starts]
+    def unit(deg: float) -> "np.ndarray":
+        return np.array([math.cos(math.radians(deg)), math.sin(math.radians(deg)), 0.0])
+
+    # Each push has its own direction and force (`push_dirs`, `push_forces`); without them all pushes share
+    # `push_dir_deg` and `push_n`, exactly as before. `push_dir_deg` is in the WORLD frame, as it always was.
+    # `push_dirs` are relative to the robot's heading at the moment of each push (see on_physics_step).
+    relative = bool(push_dirs.strip())
+    pushes = [
+        {"at_s": start, "outcome": "pending", "steps": 0, "dir_deg": deg, "force_n": force, "unit": unit(deg),
+         "force": (force * unit(deg)).reshape(1, 3), "heading_deg": 0.0}
+        for start, deg, force in zip(starts, dirs, forces)
+    ]
+
+    def push_near(t: float, within_s: float) -> dict | None:
+        """The push that started in the `within_s` before `t`, or None."""
+        return next((push for push in pushes if push["at_s"] <= t < push["at_s"] + within_s), None)
+
     state = {
         "ready": False, "t": 0.0, "walk": None, "still": None, "push_steps": 0, "pushing": False,
         "phase": "walk",  # walk, down (fallen, waiting to lie still) or settle (just stood up)
@@ -573,7 +616,13 @@ def walk_smoke(
                 if index and pushes[index - 1]["outcome"] == "pending":
                     close_push(index - 1, t)
                 if state["phase"] == "walk" and base.is_physics_tensor_entity_valid():
-                    base.apply_forces(push_force)
+                    if relative and not push["steps"]:
+                        # `push_dirs` are relative to where the robot is facing when the push starts, so that
+                        # "left" is still the robot's left after a fall and a stand-up have turned it round.
+                        push["heading_deg"] = math.degrees(state["heading"])
+                        push["unit"] = unit(push["dir_deg"] + push["heading_deg"])
+                        push["force"] = (push["force_n"] * push["unit"]).reshape(1, 3)
+                    base.apply_forces(push["force"])
                     state["pushing"] = True
                     state["push_steps"] += 1
                     push["steps"] += 1
@@ -624,9 +673,10 @@ def walk_smoke(
         )
         draw.rectangle([0, 0, image.width, 44], fill=(0, 0, 0))
         draw.text((14, 8), caption, fill=(255, 255, 255), font=font)
-        if any(start <= t < start + push_duration_s for start in starts):
+        shown = push_near(t, push_duration_s)
+        if shown:
             draw.text(
-                (14, 52), f"PUSH {push_n:.0f} N at {push_dir_deg:.0f} deg", fill=(230, 40, 40), font=font
+                (14, 52), f"PUSH {shown['force_n']:.0f} N at {shown['dir_deg']:.0f} deg", fill=(230, 40, 40), font=font
             )
         if fallen:
             draw.text((14, 90), f"FELL at {falls[-1]:.2f} s" if falls else "DOWN", fill=(230, 40, 40), font=font)
@@ -712,15 +762,16 @@ def walk_smoke(
             logger.value("world/legs", rr.Points3D(link_pos, radii=0.03, colors=[[60, 60, 60]]))
             if strips:
                 logger.value("world/legs/lines", rr.LineStrips3D(strips, radii=0.015, colors=[[60, 60, 60]]))
-            pushing = any(start <= t < start + push_duration_s for start in starts)
+            now = push_near(t, push_duration_s)
+            pushing = now is not None
             if pushing:
                 logger.value(
                     "world/push",
                     rr.Arrows3D(
                         origins=[pos],
-                        vectors=[push_dir * push_n / 500.0],  # 1 m of arrow per 500 N
+                        vectors=[now["unit"] * now["force_n"] / 500.0],  # 1 m of arrow per 500 N
                         colors=[[230, 40, 40]],
-                        labels=[f"push {push_n:.0f} N"],
+                        labels=[f"push {now['force_n']:.0f} N"],
                     ),
                 )
             elif telemetry["pushing"]:
@@ -734,7 +785,7 @@ def walk_smoke(
                 telemetry["fall_logged"] = True
             logger.scalar("metrics/base_height_m", pos[2])
             logger.scalar("metrics/up_z", up_z)
-            logger.scalar("metrics/push_n", push_n if pushing else 0.0)
+            logger.scalar("metrics/push_n", now["force_n"] if pushing else 0.0)
             if tick:
                 trail.append(pos)
                 if len(trail) > 1:
@@ -763,9 +814,10 @@ def walk_smoke(
             if start_xy is None:
                 start_xy = (x, y)
             t = state["t"]
-            if any(start <= t < start + 1.0 for start in starts):
+            recent = push_near(t, 1.0)
+            if recent:
                 lin_vel = spot.robot.get_velocities()[0].numpy()[0]
-                peak_push_speed = max(peak_push_speed, float(np.dot(lin_vel, push_dir)))
+                peak_push_speed = max(peak_push_speed, float(np.dot(lin_vel, recent["unit"])))
             if t >= SETTLE_S:
                 min_height = min(min_height, z)
                 min_up_z = min(min_up_z, up_z)
@@ -806,7 +858,7 @@ def walk_smoke(
                         "yaw_rad": round(yaw, 4),
                         "up_z": round(up_z, 4),
                         "friction": friction,
-                        "push_n": push_n if any(p <= t < p + push_duration_s for p in starts) else 0.0,
+                        "push_n": next((p["force_n"] for p in pushes if p["at_s"] <= t < p["at_s"] + push_duration_s), 0.0),
                         "cmd": [
                             float(state["walk"][0]) if commanding else 0.0,
                             0.0,
@@ -854,6 +906,12 @@ def walk_smoke(
         "falls": len(falls), "fall_times": [round(t, 3) for t in falls],
         "picked_up_times": [round(t, 3) for t in picked_up],
         "push_times": starts, "push_outcomes": outcomes, "learned_reflex": learned, "events": timeline,
+        "pushes": [
+            {"at_s": p["at_s"], "dir_deg": p["dir_deg"], "force_n": p["force_n"], "outcome": p["outcome"],
+             "frame": "heading" if relative else "world", "heading_deg": round(p["heading_deg"], 2),
+             "world_dir_deg": round(math.degrees(math.atan2(p["unit"][1], p["unit"][0])), 2)}
+            for p in pushes
+        ],
     }
     with log_path.open("w") as f:
         for row in rows:
@@ -905,7 +963,7 @@ def walk_smoke(
             "physics_engine": str(SimulationManager.get_active_physics_engine()),
             "push_n": push_n,
             "push_steps_applied": state["push_steps"],
-            "push_impulse_ns": push_n * state["push_steps"] * PHYSICS_DT,
+            "push_impulse_ns": sum(p["force_n"] * p["steps"] for p in pushes) * PHYSICS_DT,
             "push_peak_speed_mps": peak_push_speed,
             "base_path": base_path,
             "base_mass_kg": base_mass_kg,
@@ -930,6 +988,10 @@ def walk_smoke(
             "recover_error": state["recover_error"],
             "push_times": "|".join(f"{t:g}" for t in starts),
             "push_outcomes": "|".join(outcomes),
+            "push_dirs": "|".join(f"{p['dir_deg']:g}" for p in pushes),
+            "push_frame": "heading" if relative else "world",
+            "push_world_dirs": "|".join(f"{math.degrees(math.atan2(p['unit'][1], p['unit'][0])):.1f}" for p in pushes),
+            "push_forces": "|".join(f"{p['force_n']:g}" for p in pushes),
             "learn_candidates": len(memory.candidates) if memory else 0,
             "learned_reflex": json.dumps(learned) if learned else "",
             "learned_held": bool(learned and learned["held"]),

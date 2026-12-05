@@ -444,12 +444,14 @@ WEB = Path(__file__).parent / "web"
 PAGE = WEB / "index.html"
 STATIC_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
 PAGE_ASSETS = {
-    "/replay3d.js", "/demo.css", "/assets/spot-walk.jpg", "/assets/barlow-semi-condensed.ttf", "/assets/OFL.txt",
+    "/replay3d.js", "/demo.css", "/assets/spot-walk.jpg", "/assets/figtree.ttf", "/assets/OFL.txt",
+    "/assets/glow-peach.svg", "/assets/glow-amber.svg", "/assets/glow-rose.svg",
 }
 STATIC_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".jpg": "image/jpeg",
+    ".svg": "image/svg+xml",
     ".ttf": "font/ttf",
 }
 

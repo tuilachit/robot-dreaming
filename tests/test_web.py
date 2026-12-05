@@ -99,7 +99,7 @@ def test_vendor_files_served_and_traversal_refused(tmp_path):
                      "/vendor/", "/vendor/nope.js", "/vendor/.hidden", "/vendor//etc/passwd", "/vendor/sub/three.module.js"):
             assert _get(port, path)[0] == 404, path
         for path, mime in (("/demo.css", "text/css"), ("/assets/spot-walk.jpg", "image/jpeg"),
-                           ("/assets/barlow-semi-condensed.ttf", "font/ttf")):
+                           ("/assets/figtree.ttf", "font/ttf"), ("/assets/glow-peach.svg", "image/svg+xml")):
             status, kind, body = _get(port, path)
             assert status == 200 and kind.startswith(mime) and body, path
         status, _, body = _get(port, "/")

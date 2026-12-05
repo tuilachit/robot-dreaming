@@ -3,11 +3,18 @@ name = "alloy-hackathon"
 version = "0.1.0"
 description = "Antioch onboarding and SO-101 teleoperation, demonstrations, and replay"
 requires-python = ">=3.12,<3.13"
-dependencies = ["antioch-sim[isaac-sim]==0.6.21"]
+dependencies = [
+    "antioch-sim[isaac-sim]==0.6.21",
+    "filelock>=4.3.2",
+]
 
 [project.optional-dependencies]
 hardware = ["lerobot[feetech,hardware]==0.6.1"]
 dataset = ["lerobot[dataset]==0.6.1"]
+alloy = [
+    "alloy-sdk>=0.1.5",
+    "mcap>=1.7.0",
+]
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.12,<1"]

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "case_003",
+  "robot": "spot",
+  "seed": 7,
+  "task": {
+    "duration_s": 5.0,
+    "min_distance_m": 3.0
+  },
+  "sabotage": {
+    "type": "none",
+    "params": {}
+  },
+  "failure": {
+    "kind": null,
+    "t_s": 5.996
+  },
+  "origin_run": "3dcdf2ad82184f95b1a697b70e00fa91"
+}

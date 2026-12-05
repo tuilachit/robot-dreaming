@@ -100,6 +100,25 @@ around, and `-` / `=` change the camera speed.
 - A session has one stream. Teammates running at the same time should use
   `--no-stream`.
 
+### In the Telemetry tab (3D)
+
+Open the run in the console (the `console` link from `scenario show`) and
+select **Telemetry**. The Rerun viewer shows three panes on the `sim_time`
+timeline; press play or drag the time bar:
+
+- **3D:** a yellow box on Spot's base pose, grey dots and lines for the leg
+  links, a blue line for the path walked, a red arrow while the push is on
+  (1 m per 500 N), and a red dot labelled `fell at …` where a fall happened.
+  The box is the size of Spot's body, not its mesh.
+- **Camera:** the follow-camera frames (25 fps), or the fixed camera's
+  keyframes with `video=false`.
+- **Metrics:** `base_height_m`, `up_z` and `push_n` over time.
+
+The scenario records only what it logs, so runs before this change have an
+empty Telemetry tab. The recording is about 9 MB for a 7 s run. Download it
+with `uv run antioch scenario download RUN_ID --artifact telemetry --output
+outputs/RUN_ID.rrd` and open it with `uv run rerun outputs/RUN_ID.rrd`.
+
 ### After the run
 
 ```bash
@@ -136,6 +155,7 @@ ever has ffmpeg, the scenario writes `walk_smoke.mp4` itself; the
 | `walk_smoke.jsonl` | One line every 0.1 s: `t_s`, `pos` (x, y, z in m), `yaw_rad`, `up_z`, `friction`, `cmd` (forward, sideways, turn) and `upright`. The last line is `{"summary": {"result", "fell_at_s", "t_s"}}`. |
 | `walk_smoke_frames.png` | One viewport frame per second, left to right. |
 | `walk_smoke_video_frames.zip` | Captioned video frames at 25 fps; see [As an MP4](#as-an-mp4). Absent with `video=false`. |
+| `telemetry` | The Rerun recording shown in the console's Telemetry tab; see [In the Telemetry tab](#in-the-telemetry-tab-3d). |
 | `output.log` | The simulator's console output. Read it first when a run errors. |
 
 Checks:
@@ -150,7 +170,9 @@ Checks:
 Results: `result` (`pass` or `fall`), `fell_at_s` (-1 when no fall),
 `distance_x_m`, `distance_y_m`, `min_base_height_m`, `min_up_z`,
 `sim_time_s`, `physics_device`, `physics_engine`, `video_frames`,
-`video_encoder` and `video_error` (empty when the video worked).
+`video_encoder`, `video_error` (empty when the video worked) and
+`telemetry_error` (empty when the Rerun logging worked; a logging failure is
+reported here and never fails the run).
 
 ## Example output
 

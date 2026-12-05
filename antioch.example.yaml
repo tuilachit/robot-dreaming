@@ -15,6 +15,12 @@ services:
         target: /workspace/project/so101
       - source: sim
         target: /workspace/project/sim
+      - source: fmo
+        target: /workspace/project/fmo
+      - source: cases
+        target: /workspace/project/cases
+      - source: memory
+        target: /workspace/project/memory
     ports:
       - name: teleop
         port: 56321
@@ -25,3 +31,7 @@ suites:
     description: Stock physics check; no organization assets needed
     select:
       - tags: [smoke]
+  fmo:
+    description: Robot Dreaming walk-to-goal cases
+    select:
+      - tags: [fmo]

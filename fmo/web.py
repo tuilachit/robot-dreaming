@@ -57,9 +57,32 @@ def params_key(params):
     return tuple(values.values()) + (str(params.get("reflex") or ""),)
 
 
+# 2026-12-05 04:54:00 UTC in microseconds (run.json started_at). The first run of today's physics
+# started at 04:54:55; the last run of the interim code started at 04:53:02.
+INTERIM_PHYSICS_END = 1796446440000000
+
+
+def stale_physics(run):
+    """True when a run.json was made under physics that today's simulator does not reproduce."""
+    if not (run.get("results") or {}).get("friction_materials"):
+        # Before the foot-grip change the floor's friction was averaged with the feet, so a slippery
+        # floor barely mattered. Normal floors (friction 1.0) behave the same then and now.
+        return float((run.get("params") or {}).get("friction", 1.0)) < 1.0
+    # With the marker: the interim code combined friction by minimum on every floor, normal ones too.
+    return 0 < (run.get("started_at") or 0) < INTERIM_PHYSICS_END
+
+
+def replayable(folder, root):
+    """summarise() for the replay index: also None for a run made under stale physics."""
+    item = summarise(folder, root)
+    return None if item and stale_physics(_json(Path(folder) / "run.json") or {}) else item
+
+
 def build_case(body):
     """A saved-case-shaped dict from the page's controls. One hazard per case."""
     force = float(body.get("push_n", 0) or 0)
+    if isinstance(body.get("push_n"), bool) or not 0 <= force < float("inf"):  # Also false for NaN.
+        raise ValueError("Push force must be a number of newtons, zero or more.")
     friction = float(body.get("friction", 1.0) or 1.0)
     if force > 0 and abs(friction - 1.0) > 1e-9:
         raise ValueError("One hazard per run: choose a push or a slippery floor, not both.")
@@ -202,14 +225,16 @@ class Index:
             if not RUN_ID.match(folder.name):  # Skips fake_* and every non-run folder.
                 continue
             known = self.runs.get(folder.name)
-            item = known or summarise(folder, self.root)
+            item = known or replayable(folder, self.root)
             if item:
                 runs[folder.name] = item
         with self.lock:
+            for run_id, item in self.runs.items():  # Keep a run that add() put in during this scan.
+                runs.setdefault(run_id, item)
             self.runs = runs
 
     def add(self, run_id):
-        item = summarise(self.root / "outputs" / run_id, self.root)
+        item = replayable(self.root / "outputs" / run_id, self.root)
         if item:
             with self.lock:
                 self.runs[run_id] = item
@@ -225,6 +250,9 @@ class Index:
     def all(self):
         with self.lock:
             return list(self.runs.values())
+
+
+NO_SAVED_RUN = "No saved run for these settings. Starting a live simulator run, about 60 to 90 s."
 
 
 def public(item):
@@ -251,6 +279,7 @@ def memory_words(memory):
 def history(root, version):
     """The journal without the bulk run rows, as short plain sentences."""
     events = []
+    verdicts = {}  # (case, memory version) -> verdict of its latest failing run with no trial change
     journal = Path(root) / "memory" / "journal.jsonl"
     for line in journal.read_text().splitlines() if journal.exists() else []:
         try:
@@ -259,11 +288,13 @@ def history(root, version):
             continue
         kind, data, case = e.get("kind"), e.get("data") or {}, e.get("case")
         if kind == "run":
+            if not data.get("set") and data.get("result") not in (None, "pass"):
+                verdicts[(case, e.get("version"))] = data["result"]
             continue
         if kind == "failure":
             sab = data.get("sabotage") or {}
             what = describe(dict(sab.get("params") or {}))
-            fail = (data.get("failure") or {}).get("kind") or "failed the task"
+            fail = (data.get("failure") or {}).get("kind") or verdicts.get((case, e.get("version"))) or "failed the task"
             text = f"{case} failed with memory v{e.get('version')}: {what}, result {fail}"
         elif kind == "proposal":
             when = data.get("when")
@@ -314,6 +345,7 @@ class App:
 
     def state(self):
         active = self.memory("published")
+        self.index.refresh()  # Picks up runs written by other processes; indexed runs are not read again.
         runs = self.index.all()
         cells = []
         for run in runs:
@@ -350,8 +382,12 @@ class App:
             if hit:
                 return {"replay": self.detail(hit["run_id"]), "memory": choice}
         job = {"id": uuid4().hex[:12], "status": "queued", "memory": choice, "case": case, "mem": memory,
-               "video": bool(body.get("video")), "what": describe(params), "submitted": time.time()}
+               "video": bool(body.get("video")), "what": describe(params), "submitted": time.time(),
+               "key": params_key(params), "why": None if body.get("live") else NO_SAVED_RUN}
         with self.lock:
+            for other in self.jobs.values():  # The same request is already waiting or running: share it.
+                if other["status"] in ("queued", "running") and (other["key"], other["memory"]) == (job["key"], choice):
+                    return {"job_id": other["id"], "memory": choice}
             self.jobs[job["id"]] = job
             self.order.append(job["id"])
         self.queue.put(job["id"])
@@ -362,7 +398,7 @@ class App:
             job = self.jobs.get(job_id)
             if not job:
                 return None
-            out = {k: job.get(k) for k in ("id", "status", "memory", "what", "error", "result", "note")}
+            out = {k: job.get(k) for k in ("id", "status", "memory", "what", "error", "result", "note", "why")}
             if job["status"] == "queued":
                 waiting = [j for j in self.order if self.jobs[j]["status"] == "queued"]
                 out["position"] = waiting.index(job_id) + 1
@@ -372,12 +408,12 @@ class App:
             return out
 
     def _work(self):
-        from fmo.runner import run_case
-
         while True:
-            job = self.jobs[self.queue.get()]
-            job.update(status="running", started=time.time())
+            job = {}
             try:
+                job = self.jobs[self.queue.get()]
+                job.update(status="running", started=time.time())
+                from fmo.runner import run_case  # Here, so an import error fails the job, not the worker.
                 if self.fake:
                     done = run_case(job["case"], job["mem"], backend="fake", output_dir=str(self.fake_dir))
                 else:
@@ -544,6 +580,8 @@ def handler_for(app):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
                 if self.path != "/api/run":
                     return self._send(404, {"error": "Not found"})
+                if not isinstance(body, dict):
+                    raise TypeError("The request body must be a JSON object.")
                 self._send(200, app.submit(body))
             except (ValueError, KeyError, TypeError) as error:
                 self._send(400, {"error": str(error)})

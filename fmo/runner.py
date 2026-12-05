@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
@@ -25,7 +26,9 @@ def run_case(case, memory, *, backend="antioch", output_dir="outputs", session=N
         with antioch.Client() as client:
             _SESSION_LOCK.parent.mkdir(parents=True, exist_ok=True)
             with FileLock(str(_SESSION_LOCK)):
-                submission = client.scenario.run("walk_smoke", set=params, stream=False, session=session)
+                # Gate and dream runs skip the video: it slows every run. Set FMO_VIDEO=1 to record one.
+                submit = dict(params, video=os.environ.get("FMO_VIDEO") == "1")
+                submission = client.scenario.run("walk_smoke", set=submit, stream=False, session=session)
                 (run_id,) = submission.scenario_run_ids
                 folder = Path(output_dir) / str(run_id)
                 folder.mkdir(parents=True)

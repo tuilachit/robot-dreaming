@@ -41,5 +41,17 @@
       "case_003": "pass",
       "case_004": "pass"
     }
+  },
+  {
+    "version": 3,
+    "event": "lessons L004 for case_006",
+    "results": {
+      "case_001": "timeout",
+      "case_002": "pass",
+      "case_003": "pass",
+      "case_004": "pass",
+      "case_006": "pass"
+    },
+    "time_to_fix_s": 363.8591245909847
   }
 ]

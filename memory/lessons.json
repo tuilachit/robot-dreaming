@@ -47,5 +47,24 @@
       "broke": [],
       "target_result": "pass"
     }
+  },
+  {
+    "id": "L004",
+    "when": {
+      "signal": "patch_friction",
+      "below": 0.03
+    },
+    "set": {
+      "adapt_stance": 0.1
+    },
+    "why": "A 0.1 rad wider stance kept Spot upright at 1.0 m/s and covered 3.97 m on the slippery strip in Antioch run 4bc58b7a4f054a8a87d6eddc737690da.",
+    "by": "adapter-search",
+    "source_case": "case_006",
+    "verified": {
+      "passed": 4,
+      "total": 5,
+      "broke": [],
+      "target_result": "pass"
+    }
   }
 ]

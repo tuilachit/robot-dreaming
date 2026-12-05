@@ -40,7 +40,12 @@ def fix_failure(case, rows, cases, run_case, memory_dir=MEMORY_DIR, use_model=No
             rejected.append({"set": {}, "why": f"Proposal was not allowed: {error}", "source_case": case["id"]})
             continue
         check = verify(with_lesson(memory, lesson), cases, run_case, baseline, target_id=case["id"])
-        lesson["verified"] = {"passed": check["passed"], "total": check["total"], "broke": check["broke"]}
+        lesson["verified"] = {
+            "passed": check["passed"],
+            "total": check["total"],
+            "broke": check["broke"],
+            "target_result": check["results"].get(case["id"]),
+        }
         if not check["ok"]:
             rejected.append(lesson)
             continue

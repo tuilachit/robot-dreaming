@@ -17,7 +17,9 @@ SYSTEM = """You diagnose why a walking robot failed a run in simulation.
 The robot's low-level walking policy is fixed. You can only change the settings
 listed under "settings you may change", each within its range.
 Reply with a JSON object: {"set": {"<setting>": <number>, ...}, "why": "<one sentence>"}.
-Change as few settings as you can. Do not repeat a change listed under "already tried"."""
+Change as few settings as you can. Each entry under "already tried" says what
+happened when that change was tested. Use those results to choose the direction
+and size of your next change, and do not repeat one."""
 
 
 def load_table(path):
@@ -56,6 +58,19 @@ def summarise(rows, case_id, window_s=2.0):
     return summary
 
 
+def _outcome(lesson):
+    """What happened when a rejected lesson was tested, so the next proposal can learn from it."""
+    verified = lesson.get("verified", {})
+    target = verified.get("target_result")
+    if target and target != "pass":
+        result = f"this case still ended in {target}"
+    elif verified.get("broke"):
+        result = f"fixed this case but broke older cases {verified['broke']}"
+    else:
+        result = "was not allowed"
+    return {"set": lesson["set"], "result": result}
+
+
 def _with_model(case, summary, memory, tried):
     user = json.dumps(
         {
@@ -64,7 +79,7 @@ def _with_model(case, summary, memory, tried):
             "current_settings": memory["settings"],
             "current_rules": memory.get("rules", []),
             "settings you may change": {name: {"min": low, "max": high} for name, (low, high) in KNOBS.items()},
-            "already tried": [{"set": lesson["set"], "result": "did not pass the gate"} for lesson in tried],
+            "already tried": [_outcome(lesson) for lesson in tried],
         },
         indent=1,
     )

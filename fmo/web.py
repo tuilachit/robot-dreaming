@@ -161,7 +161,8 @@ def series(folder):
             continue
         if "t_s" in row and "pos" in row:
             rows.append(row)
-    out = {"t": [], "height": [], "side": [], "push": [], "reflex": []}
+    out = {"t": [], "height": [], "side": [], "push": [], "reflex": [],
+           "x": [], "y": [], "yaw": [], "up_z": [], "push_n": []}  # The last five drive the 3D replay.
     previous = None
     for row in rows:
         sensed = row.get("sensed") or {}
@@ -176,6 +177,11 @@ def series(folder):
         out["side"].append(round(side, 4))
         out["push"].append(1 if row.get("push_n", 0) else 0)
         out["reflex"].append(1 if row.get("reflex") else 0)
+        out["x"].append(round(row["pos"][0], 4))
+        out["y"].append(round(row["pos"][1], 4))
+        out["yaw"].append(round(float(row.get("yaw_rad", 0.0)), 4))
+        out["up_z"].append(round(float(row.get("up_z", 1.0)), 4))
+        out["push_n"].append(round(float(row.get("push_n", 0) or 0), 1))
         previous = row
     return out
 
@@ -434,7 +440,23 @@ class App:
         return None
 
 
-PAGE = Path(__file__).parent / "web" / "index.html"
+WEB = Path(__file__).parent / "web"
+PAGE = WEB / "index.html"
+STATIC_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+STATIC_TYPES = {".js": "text/javascript; charset=utf-8"}
+
+
+def static_path(path):
+    """A page asset for /replay3d.js or /vendor/<name>, or None. Only plain names of files that exist."""
+    if path == "/replay3d.js":
+        return WEB / "replay3d.js"
+    if not path.startswith("/vendor/"):
+        return None
+    name = path[len("/vendor/"):]
+    if not STATIC_NAME.match(name):  # No slashes, no percent escapes, no leading dot.
+        return None
+    file = WEB / "vendor" / name
+    return file if file.is_file() and file.resolve().parent == (WEB / "vendor").resolve() else None
 
 
 def handler_for(app):
@@ -468,6 +490,12 @@ def handler_for(app):
                     return self._send(200 if detail else 404, detail or {"error": "No such run"})
                 if path.startswith("/video/"):
                     return self._video(app.video_path(path.rsplit("/", 1)[1]))
+                if path == "/replay3d.js" or path.startswith("/vendor/"):
+                    file = static_path(path)
+                    if file is None:
+                        return self._send(404, {"error": "Not found"})
+                    kind = STATIC_TYPES.get(file.suffix, "text/plain; charset=utf-8")
+                    return self._send(200, file.read_bytes(), kind)
                 self._send(404, {"error": "Not found"})
             except Exception as error:  # noqa: BLE001
                 self._send(500, {"error": f"{type(error).__name__}: {error}"})

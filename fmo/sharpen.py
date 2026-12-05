@@ -117,8 +117,10 @@ def sharpen_sensed(rule_id, case, axis, values, cases, run_case, memory_dir=MEMO
     1. Quiet side: every saved case with no push, run without the rule. The highest
        value the signal reaches there is what the threshold must stay above.
     2. Hazard side: the failed case swept along `axis` (a sabotage parameter, such as
-       push_n) with the rule on. Among the variants the rule fixes, the lowest peak
-       of the signal is what the threshold must stay below.
+       push_n), each variant run twice: with the rule off, then with it on. A variant
+       counts as fixed only if it fails with the rule off and passes with it on. Among
+       those, the lowest peak of the signal is what the threshold must stay below.
+       A variant that passes with the rule off is not a hazard and is left out.
 
     The new threshold is the midpoint of the two on a log scale. It is published only
     if the verify gate passes on every saved case. Returns what the dream found.
@@ -141,9 +143,13 @@ def sharpen_sensed(rule_id, case, axis, values, cases, run_case, memory_dir=MEMO
             outcome = run_case(saved, without_rule)
             if outcome["result"] == "pass" and _peak(outcome, signal) is not None:
                 quiet[saved["id"]] = round(_peak(outcome, signal), 3)
-    hazard, uncovered = {}, []
+    hazard, uncovered, harmless = {}, [], []
     for value in values:
-        outcome = run_case(vary(case, axis, value), memory)
+        variant = vary(case, axis, value)
+        if run_case(variant, without_rule)["result"] == "pass":
+            harmless.append(value)  # Passes without the rule: the rule fixed nothing here.
+            continue
+        outcome = run_case(variant, memory)
         peak = _peak(outcome, signal)
         if outcome["result"] == "pass" and peak is not None:
             hazard[value] = round(peak, 3)
@@ -151,7 +157,8 @@ def sharpen_sensed(rule_id, case, axis, values, cases, run_case, memory_dir=MEMO
             uncovered.append(value)
 
     found = {"rule": rule_id, "signal": signal, "side": "above", "from": old, "to": old, "axis": axis,
-             "quiet_peaks": quiet, "hazard_peaks": hazard, "uncovered": sorted(uncovered), "ok": False}
+             "quiet_peaks": quiet, "hazard_peaks": hazard, "uncovered": sorted(uncovered),
+             "harmless": sorted(harmless), "ok": False}
 
     def finish(result):
         event = journal.append("dream", "dream", result, case=case["id"], version=load_active(memory_dir)["version"],

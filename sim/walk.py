@@ -15,6 +15,7 @@ PHYSICS_DT = 1 / 500  # Spot's policy was trained at 500 Hz physics (NVIDIA quad
 RENDER_DT = 1 / 50
 SETTLE_S = 1.0  # zero command first, so the robot stands up before walking
 LOG_EVERY_S = 0.1
+FRAME_EVERY_S = 1.0
 FALL_HEIGHT_M = 0.25  # Spot's base stands at about 0.5-0.6 m
 FALL_UP_Z = 0.5  # body z-axis tilted more than 60 degrees from vertical
 
@@ -25,7 +26,7 @@ FALL_UP_Z = 0.5  # body z-axis tilted more than 60 degrees from vertical
         physics_dt=PHYSICS_DT,
         render_dt=RENDER_DT,
         extensions=["isaacsim.robot.policy.examples"],
-        viewport_updates=True,  # needed for the video without a stream
+        viewport_updates=True,  # keep the viewport rendering for frame captures without a stream
         timeout_s=900,
     ),
 )
@@ -36,11 +37,13 @@ def walk_smoke(
     duration_s: float = antioch.param(5.0, ge=1.0, le=30.0, description="Walking time after settling"),
     friction: float = antioch.param(1.0, ge=0.02, le=2.0, description="Ground static and dynamic friction"),
 ) -> None:
+    import numpy as np
     import torch
     from isaacsim.core.simulation_manager import SimulationManager
     from isaacsim.core.simulation_manager.impl.isaac_events import IsaacEvents
     from isaacsim.core.utils.viewports import set_camera_view
     from isaacsim.robot.policy.examples.robots import SpotFlatTerrainPolicy
+    from PIL import Image
     from pxr import UsdLux
 
     world = antioch.world()
@@ -69,7 +72,10 @@ def walk_smoke(
 
     mid_x = speed_mps * duration_s / 2
     set_camera_view(eye=[mid_x, -6.0, 2.5], target=[mid_x, 0.0, 0.4])
-    run.record_video(name="walk.mp4", camera=None, size=(640, 360), fps=25)
+    # run.record_video is not in the pinned cloud engine (0.5.748), so capture keyframes instead.
+    antioch.capture_viewport()  # discard the initial pre-scene frame
+    frames = []
+    next_frame_s = 0.0
 
     log_path = Path("outputs/walk_smoke.jsonl")
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -99,6 +105,11 @@ def walk_smoke(
                 min_up_z = min(min_up_z, up_z)
                 if fell_at_s is None and (z < FALL_HEIGHT_M or up_z < FALL_UP_Z):
                     fell_at_s = t
+            if t >= next_frame_s:
+                frame = antioch.capture_viewport()
+                if frame is not None and np.asarray(frame).ndim == 3:
+                    frames.append(np.asarray(frame)[..., :3].astype("uint8"))
+                next_frame_s += FRAME_EVERY_S
             if t >= next_log_s:
                 commanding = t >= SETTLE_S
                 rows.append(
@@ -122,6 +133,14 @@ def walk_smoke(
             f.write(json.dumps(row) + "\n")
         f.write(json.dumps({"summary": {"result": result, "fell_at_s": fell_at_s, "t_s": state["t"]}}) + "\n")
     run.add_artifact(str(log_path), description="Base pose at 10 Hz, then a summary line")
+    if frames:
+        thumbs = [Image.fromarray(f).resize((480, round(480 * f.shape[0] / f.shape[1]))) for f in frames]
+        sheet = Image.new("RGB", (480 * len(thumbs), thumbs[0].height))
+        for i, thumb in enumerate(thumbs):
+            sheet.paste(thumb, (480 * i, 0))
+        sheet_path = log_path.with_name("walk_smoke_frames.png")
+        sheet.save(sheet_path)
+        run.add_artifact(str(sheet_path), description=f"Viewport every {FRAME_EVERY_S:g} s, left to right")
 
     ready = state["ready"] and start_xy is not None
     dx = rows[-1]["pos"][0] - start_xy[0] if ready else 0.0
@@ -143,4 +162,6 @@ def walk_smoke(
     run.check("did not fall", fell_at_s is None)
     if abs(speed_mps) > 0.1:
         expected = speed_mps * duration_s
-        run.check("moved in the commanded direction", dx * math.copysign(1.0, speed_mps) > 0.3 * abs(expected))
+        run.check(
+            "moved in the commanded direction", dx * math.copysign(1.0, speed_mps) > 0.3 * abs(expected)
+        )

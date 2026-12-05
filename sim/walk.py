@@ -22,6 +22,7 @@ SETTLE_S = 1.0  # zero command first, so the robot stands up before walking
 LOG_EVERY_S = 0.1
 FRAME_EVERY_S = 1.0
 VIDEO_FPS = 25  # every second render step (render runs at 50 Hz)
+GIF_FRAME_EVERY_STEPS = 4  # 80 ms at the scenario's 50 Hz render cadence
 CAMERA_OFFSET = (-3.5, -3.5, 2.0)  # three-quarter view from behind-right, follows the base
 FALL_HEIGHT_M = 0.25  # Spot's base stands at about 0.5-0.6 m
 FALL_UP_Z = 0.5  # body z-axis tilted more than 60 degrees from vertical
@@ -71,6 +72,35 @@ def parse_reflex(text: str) -> list[dict]:
     return rules
 
 
+def add_slippery_floor(stage, friction, patch_start_x_m, patch_end_x_m, patch_friction):
+    from pxr import Gf, PhysxSchema, UsdGeom, UsdPhysics, UsdShade
+
+    floor_half_extent_m = 100.0
+    root = "/World/DisturbanceFloor"
+    normal = UsdShade.Material.Define(stage, f"{root}/NormalMaterial")
+    slippery = UsdShade.Material.Define(stage, f"{root}/SlipperyMaterial")
+    for material, coefficient in ((normal, friction), (slippery, patch_friction)):
+        physics = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
+        physics.CreateStaticFrictionAttr(coefficient)
+        physics.CreateDynamicFrictionAttr(coefficient)
+        physics.CreateRestitutionAttr(0.0)
+    PhysxSchema.PhysxMaterialAPI.Apply(slippery.GetPrim()).CreateFrictionCombineModeAttr().Set("min")
+
+    # Three adjacent static colliders share the same top height.
+    for name, left, right, material, color in (
+        ("Before", -floor_half_extent_m, patch_start_x_m, normal, (0.35, 0.35, 0.35)),
+        ("SlipperyStrip", patch_start_x_m, patch_end_x_m, slippery, (0.12, 0.48, 0.8)),
+        ("After", patch_end_x_m, floor_half_extent_m, normal, (0.35, 0.35, 0.35)),
+    ):
+        slab = UsdGeom.Cube.Define(stage, f"{root}/{name}")
+        slab.CreateSizeAttr(1.0)
+        slab.AddTranslateOp().Set(Gf.Vec3d((left + right) / 2, 0.0, -0.05))
+        slab.AddScaleOp().Set(Gf.Vec3f(right - left, 2 * floor_half_extent_m, 0.1))
+        slab.CreateDisplayColorAttr([Gf.Vec3f(*color)])
+        UsdPhysics.CollisionAPI.Apply(slab.GetPrim())
+        UsdShade.MaterialBindingAPI.Apply(slab.GetPrim()).Bind(material, materialPurpose="physics")
+
+
 @antioch.scenario(
     tags=["walk-smoke"],
     config=antioch.SimulationConfig(
@@ -110,6 +140,10 @@ def walk_smoke(
     video: bool = antioch.param(
         True, description="Record walk_smoke.mp4 with a camera that follows the robot"
     ),
+    record_both: bool = antioch.param(False, description="Save both walk.gif and walk_smoke.mp4 from this run"),
+    patch_length_m: float = antioch.param(0.0, ge=0.0, le=30.0, description="Slippery strip length; 0 disables it"),
+    patch_start_x_m: float = antioch.param(1.5, ge=-60.0, le=60.0, description="World X coordinate of the strip start"),
+    patch_friction: float = antioch.param(0.02, ge=0.0, le=2.0, description="Friction coefficient inside the strip"),
 ) -> None:
     import numpy as np
     import torch
@@ -121,9 +155,18 @@ def walk_smoke(
     from PIL import Image, ImageDraw, ImageFont
     from pxr import PhysxSchema, UsdLux, UsdPhysics
 
+    video = video or record_both
     reflexes = parse_reflex(reflex)  # before the scene is built, so a bad rule fails fast
+    patch_enabled = patch_length_m > 0.0
+    patch_end_x_m = patch_start_x_m + patch_length_m
+    if patch_enabled and patch_friction >= friction:
+        raise ValueError("patch_friction must be lower than the surrounding floor friction")
+
     world = antioch.world()
-    world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
+    if patch_enabled:
+        add_slippery_floor(antioch.stage(), friction, patch_start_x_m, patch_end_x_m, patch_friction)
+    else:
+        world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
     UsdLux.DomeLight.Define(antioch.stage(), "/World/Light").CreateIntensityAttr(1500)
     spot = SpotFlatTerrainPolicy(prim_path="/World/Spot", position=[0.0, 0.0, 0.8])
     adapted = any(abs(v) > 1e-9 for v in (adapt_stance, adapt_hip, adapt_knee, adapt_gain - 1.0))
@@ -268,14 +311,13 @@ def walk_smoke(
     # run.record_video is not in the pinned cloud engine (0.5.748), so capture keyframes instead.
     antioch.capture_viewport()  # discard the initial pre-scene frame
     frames = []
+    gif_frames = []
     next_frame_s = 0.0
 
     log_path = Path("outputs/walk_smoke.jsonl")
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # run.record_video and ffmpeg are both missing from the pinned engine (0.5.748). Use an ffmpeg
-    # if one can be found; otherwise save captioned JPEG frames in a zip, and make the MP4 locally
-    # with scripts/frames_to_mp4.py.
+    # The project image includes FFmpeg. Keep the JPEG archive fallback for older images.
     video_path = log_path.with_name("walk_smoke.mp4")
     frames_zip_path = log_path.with_name("walk_smoke_video_frames.zip")
     ffmpeg = shutil.which("ffmpeg")
@@ -429,10 +471,11 @@ def walk_smoke(
     fell_at_s = None
     next_log_s = 0.0
     start_xy = None
+    entered_patch_at_s = None
     peak_push_speed = 0.0  # base velocity along the push direction, in the 1 s after the push starts
 
     try:
-        for _ in range(round((SETTLE_S + duration_s) / RENDER_DT)):
+        for step in range(round((SETTLE_S + duration_s) / RENDER_DT)):
             run.raise_if_cancelled()
             world.step(render=True)
             if not state["ready"]:
@@ -445,6 +488,9 @@ def walk_smoke(
             if start_xy is None:
                 start_xy = (x, y)
             t = state["t"]
+            on_slippery_patch = patch_enabled and patch_start_x_m <= x < patch_end_x_m
+            if on_slippery_patch and entered_patch_at_s is None:
+                entered_patch_at_s = t
             if push_n > 0 and push_at_s <= t < push_at_s + 1.0:
                 lin_vel = spot.robot.get_velocities()[0].numpy()[0]
                 peak_push_speed = max(peak_push_speed, float(np.dot(lin_vel, push_dir)))
@@ -459,7 +505,8 @@ def walk_smoke(
                 set_camera_view(eye=[x + ox, y + oy, oz], target=[x, y, 0.4])
             want_key = t >= next_frame_s
             want_video = video and not video_error and t >= next_video_s
-            if want_key or want_video:
+            want_gif = record_both and step % GIF_FRAME_EVERY_STEPS == 0
+            if want_key or want_video or want_gif:
                 frame = antioch.capture_viewport()
                 rgb = None
                 if frame is not None and np.asarray(frame).ndim == 3:
@@ -473,6 +520,9 @@ def walk_smoke(
                     if rgb is not None:
                         frames.append(rgb)
                     next_frame_s += FRAME_EVERY_S
+                if want_gif and rgb is not None and rgb.std() > 1:
+                    thumbnail = Image.fromarray(rgb).resize((480, round(480 * rgb.shape[0] / rgb.shape[1])))
+                    gif_frames.append(thumbnail.convert("P", palette=Image.Palette.ADAPTIVE))
                 if want_video:
                     if rgb is not None and rgb.std() > 1:  # skip blank frames before the first render
                         try:
@@ -488,7 +538,8 @@ def walk_smoke(
                         "pos": [round(x, 4), round(y, 4), round(z, 4)],
                         "yaw_rad": round(yaw, 4),
                         "up_z": round(up_z, 4),
-                        "friction": friction,
+                        "friction": patch_friction if on_slippery_patch else friction,
+                        **({"on_slippery_patch": on_slippery_patch} if patch_enabled else {}),
                         "push_n": push_n if push_at_s <= t < push_end_s else 0.0,
                         "cmd": [
                             float(state["walk"][0]) if commanding else 0.0,
@@ -528,13 +579,28 @@ def walk_smoke(
         sheet.save(sheet_path)
         run.add_artifact(str(sheet_path), description=f"Viewport every {FRAME_EVERY_S:g} s, left to right")
 
-    if video_proc is not None and not video_error and video_path.exists():
+    mp4_saved = video_proc is not None and not video_error and video_path.is_file()
+    if mp4_saved:
         run.add_artifact(str(video_path), description=f"Camera following the base, {VIDEO_FPS} fps")
     if frames_zip is not None and frames_zip_path.exists():
         run.add_artifact(
             str(frames_zip_path),
             description=f"Captioned video frames, {VIDEO_FPS} fps; make the MP4 with scripts/frames_to_mp4.py",
         )
+
+    if gif_frames:
+        gif_path = log_path.with_name("walk.gif")
+        gif_frames[0].save(
+            gif_path,
+            save_all=True,
+            append_images=gif_frames[1:],
+            duration=round(1000 * RENDER_DT * GIF_FRAME_EVERY_STEPS),
+            loop=0,
+        )
+        run.add_artifact(str(gif_path), description="Animated viewport recording")
+    if record_both:
+        run.check("walk GIF captured", bool(gif_frames))
+        run.check("walk MP4 captured", mp4_saved, detail=video_error or f"Encoder: {video_encoder}")
 
     ready = state["ready"] and start_xy is not None
     base_mass_kg = float(base.get_masses().numpy().reshape(-1)[0])
@@ -581,6 +647,9 @@ def walk_smoke(
     run.check("policy initialised and stepped", ready and state["t"] > SETTLE_S)
     if push_n > 0:
         run.check("push applied", state["push_steps"] > 0)
+    if patch_enabled:
+        run.add_result("entered_patch_at_s", entered_patch_at_s if entered_patch_at_s is not None else -1.0)
+        run.check("Spot's base entered the slippery strip", entered_patch_at_s is not None)
     run.check("did not fall", fell_at_s is None)
     if abs(speed_mps) > 0.1:
         expected = sense["cmd_dist"]  # what was actually commanded, which is less if a reflex slowed the robot

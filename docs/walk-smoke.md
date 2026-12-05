@@ -104,6 +104,21 @@ Measured on Antioch (2 m/s for 6 s, no push):
 The slip threshold lies between 0.1 and 0.3. Runs from before this change
 ignore most of the friction setting.
 
+### Walk across a slippery strip
+
+`friction` sets the surrounding floor friction. A positive `patch_length_m`
+adds a flat blue strip at `patch_start_x_m` in world coordinates.
+`patch_friction` must be lower than the surrounding floor friction.
+
+```bash
+uv run antioch scenario run --paths sim/walk.py walk_smoke --no-stream \
+  --set patch_start_x_m=1.5 --set patch_length_m=2 --set patch_friction=0.02
+```
+
+The run reports when Spot's base first enters the strip. The pose log includes
+`on_slippery_patch` and the friction of the floor directly below the base.
+Individual feet can cross the boundary at different times.
+
 ## See it
 
 ### Live, in the Antioch Console

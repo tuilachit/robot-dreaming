@@ -71,6 +71,35 @@ def parse_reflex(text: str) -> list[dict]:
     return rules
 
 
+def add_slippery_floor(stage, friction, patch_start_x_m, patch_end_x_m, patch_friction):
+    from pxr import Gf, PhysxSchema, UsdGeom, UsdPhysics, UsdShade
+
+    floor_half_extent_m = 100.0
+    root = "/World/DisturbanceFloor"
+    normal = UsdShade.Material.Define(stage, f"{root}/NormalMaterial")
+    slippery = UsdShade.Material.Define(stage, f"{root}/SlipperyMaterial")
+    for material, coefficient in ((normal, friction), (slippery, patch_friction)):
+        physics = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
+        physics.CreateStaticFrictionAttr(coefficient)
+        physics.CreateDynamicFrictionAttr(coefficient)
+        physics.CreateRestitutionAttr(0.0)
+    PhysxSchema.PhysxMaterialAPI.Apply(slippery.GetPrim()).CreateFrictionCombineModeAttr().Set("min")
+
+    # Three adjacent static colliders share the same top height.
+    for name, left, right, material, color in (
+        ("Before", -floor_half_extent_m, patch_start_x_m, normal, (0.35, 0.35, 0.35)),
+        ("SlipperyStrip", patch_start_x_m, patch_end_x_m, slippery, (0.12, 0.48, 0.8)),
+        ("After", patch_end_x_m, floor_half_extent_m, normal, (0.35, 0.35, 0.35)),
+    ):
+        slab = UsdGeom.Cube.Define(stage, f"{root}/{name}")
+        slab.CreateSizeAttr(1.0)
+        slab.AddTranslateOp().Set(Gf.Vec3d((left + right) / 2, 0.0, -0.05))
+        slab.AddScaleOp().Set(Gf.Vec3f(right - left, 2 * floor_half_extent_m, 0.1))
+        slab.CreateDisplayColorAttr([Gf.Vec3f(*color)])
+        UsdPhysics.CollisionAPI.Apply(slab.GetPrim())
+        UsdShade.MaterialBindingAPI.Apply(slab.GetPrim()).Bind(material, materialPurpose="physics")
+
+
 @antioch.scenario(
     tags=["walk-smoke"],
     config=antioch.SimulationConfig(
@@ -110,6 +139,9 @@ def walk_smoke(
     video: bool = antioch.param(
         True, description="Record walk_smoke.mp4 with a camera that follows the robot"
     ),
+    patch_length_m: float = antioch.param(0.0, ge=0.0, le=30.0, description="Slippery strip length; 0 disables it"),
+    patch_start_x_m: float = antioch.param(1.5, ge=-60.0, le=60.0, description="World X coordinate of the strip start"),
+    patch_friction: float = antioch.param(0.02, ge=0.0, le=2.0, description="Friction coefficient inside the strip"),
 ) -> None:
     import numpy as np
     import torch
@@ -122,8 +154,16 @@ def walk_smoke(
     from pxr import PhysxSchema, UsdLux, UsdPhysics
 
     reflexes = parse_reflex(reflex)  # before the scene is built, so a bad rule fails fast
+    patch_enabled = patch_length_m > 0.0
+    patch_end_x_m = patch_start_x_m + patch_length_m
+    if patch_enabled and patch_friction >= friction:
+        raise ValueError("patch_friction must be lower than the surrounding floor friction")
+
     world = antioch.world()
-    world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
+    if patch_enabled:
+        add_slippery_floor(antioch.stage(), friction, patch_start_x_m, patch_end_x_m, patch_friction)
+    else:
+        world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
     UsdLux.DomeLight.Define(antioch.stage(), "/World/Light").CreateIntensityAttr(1500)
     spot = SpotFlatTerrainPolicy(prim_path="/World/Spot", position=[0.0, 0.0, 0.8])
     adapted = any(abs(v) > 1e-9 for v in (adapt_stance, adapt_hip, adapt_knee, adapt_gain - 1.0))
@@ -429,6 +469,7 @@ def walk_smoke(
     fell_at_s = None
     next_log_s = 0.0
     start_xy = None
+    entered_patch_at_s = None
     peak_push_speed = 0.0  # base velocity along the push direction, in the 1 s after the push starts
 
     try:
@@ -445,6 +486,9 @@ def walk_smoke(
             if start_xy is None:
                 start_xy = (x, y)
             t = state["t"]
+            on_slippery_patch = patch_enabled and patch_start_x_m <= x < patch_end_x_m
+            if on_slippery_patch and entered_patch_at_s is None:
+                entered_patch_at_s = t
             if push_n > 0 and push_at_s <= t < push_at_s + 1.0:
                 lin_vel = spot.robot.get_velocities()[0].numpy()[0]
                 peak_push_speed = max(peak_push_speed, float(np.dot(lin_vel, push_dir)))
@@ -488,7 +532,8 @@ def walk_smoke(
                         "pos": [round(x, 4), round(y, 4), round(z, 4)],
                         "yaw_rad": round(yaw, 4),
                         "up_z": round(up_z, 4),
-                        "friction": friction,
+                        "friction": patch_friction if on_slippery_patch else friction,
+                        **({"on_slippery_patch": on_slippery_patch} if patch_enabled else {}),
                         "push_n": push_n if push_at_s <= t < push_end_s else 0.0,
                         "cmd": [
                             float(state["walk"][0]) if commanding else 0.0,
@@ -581,6 +626,9 @@ def walk_smoke(
     run.check("policy initialised and stepped", ready and state["t"] > SETTLE_S)
     if push_n > 0:
         run.check("push applied", state["push_steps"] > 0)
+    if patch_enabled:
+        run.add_result("entered_patch_at_s", entered_patch_at_s if entered_patch_at_s is not None else -1.0)
+        run.check("Spot's base entered the slippery strip", entered_patch_at_s is not None)
     run.check("did not fall", fell_at_s is None)
     if abs(speed_mps) > 0.1:
         expected = sense["cmd_dist"]  # what was actually commanded, which is less if a reflex slowed the robot

@@ -12,35 +12,47 @@
   <div class="hero-copy">
     <h1>Spot learns from a fall</h1>
     <p id="sub">Loading memory…</p>
+    <a class="past-link" href="#saved-runs">Browse past runs <span aria-hidden="true">↓</span></a>
     <span id="fakeflag"></span>
   </div>
 </header>
 
 <div class="workbench">
-  <div class="panel" id="controls">
-    <h2>Sabotage</h2>
-    <div class="push-controls">
-      <label for="force">Push force <b id="forceV">800 N</b></label>
-      <input type="range" id="force" min="0" max="1200" step="100" value="800">
-      <div class="label">Push direction <b id="dirV">to the left</b></div>
-      <div class="dirs" id="dirs"></div>
-      <label for="at">Push time <b id="atV">3.0 s</b></label>
-      <input type="range" id="at" min="2.5" max="3.5" step="0.1" value="3.0">
-      <label for="fric">Floor <b id="fricV">normal grip</b></label>
-      <input type="range" id="fric" min="0.1" max="1.0" step="0.1" value="1.0">
+  <section class="panel" id="controls" aria-labelledby="settings-title">
+    <h2 id="settings-title">Experiment settings</h2>
+    <div class="settings-grid">
+      <div class="sliders">
+        <label for="force">Push force <b id="forceV">800 N</b></label>
+        <input type="range" id="force" min="0" max="1200" step="100" value="800">
+        <label for="at">Push time <b id="atV">3.0 s</b></label>
+        <input type="range" id="at" min="2.5" max="3.5" step="0.1" value="3.0">
+        <label for="fric">Floor grip <b id="fricV">normal grip</b></label>
+        <input type="range" id="fric" min="0.1" max="1.0" step="0.1" value="1.0">
+      </div>
+      <div class="direction">
+        <div class="label" id="direction-label">Push direction <b id="dirV">to the left</b></div>
+        <div class="dirs" id="dirs" role="group" aria-labelledby="direction-label"></div>
+      </div>
+      <div class="run-controls">
+        <div class="label" id="memory-label">Memory for a single run</div>
+        <div class="seg" role="group" aria-labelledby="memory-label"><button id="memE">Empty (v0)</button><button id="memP" class="on">Published</button></div>
+        <label class="record"><input type="checkbox" id="video"> Record video on live runs</label>
+        <div id="msg" role="status"></div>
+        <div class="go"><button id="run">Run selected</button><button id="both">Compare both</button></div>
+      </div>
     </div>
-    <div class="run-controls">
-      <div class="label">Memory</div>
-      <div class="seg"><button id="memE">Empty memory (v0)</button><button id="memP" class="on">Published memory</button></div>
-      <label class="record"><input type="checkbox" id="video"> Record video on live runs</label>
-      <div class="go"><button id="run">Run</button><button id="both">Run both</button></div>
-      <div id="msg" role="status"></div>
+  </section>
+
+  <section class="panel results" aria-labelledby="results-title">
+    <div class="results-head">
+      <h2 id="results-title" tabindex="-1">Run comparison</h2>
+      <a class="replay-link" href="#r3d">View 3D replay</a>
     </div>
-  </div>
-  <div class="comparison">
-    <div class="panel res" id="pE"></div>
-    <div class="panel res" id="pP"></div>
-  </div>
+    <div class="comparison">
+      <div class="res" id="pE" tabindex="-1"></div>
+      <div class="res" id="pP" tabindex="-1"></div>
+    </div>
+  </section>
 
   <div id="r3d" hidden><div class="panel">
     <div class="bar"><h2>3D replay</h2>
@@ -52,15 +64,15 @@
     <div class="cap"><span>3D replay from the run log (body pose is real, legs are illustrative). The two robots are drawn 2 m apart; each run started from the same spot. Red arrow: push. Green glow: reflex active. Red dashed frame: 0.25 m fall line. Drag to rotate, wheel to zoom.</span><span id="r3note"></span></div>
   </div></div>
 
-  <section class="panel memory"><h2>What the published memory holds</h2><div id="mem"></div></section>
-  <section class="panel scoreboard"><h2>Scoreboard: saved cases by memory version</h2><div id="board"></div></section>
 </div>
 <div class="below">
-  <div class="panel wide"><h2>Dream map: past runs by push force and direction <select id="atSel" aria-label="Dream map push time"></select></h2>
+  <section class="panel memory"><h2>Published memory</h2><div id="mem"></div></section>
+  <section class="panel scoreboard"><h2>Saved case scoreboard</h2><div id="board"></div></section>
+  <div class="panel wide" id="saved-runs"><div class="map-head"><h2>Past runs by force and direction</h2><select id="atSel" aria-label="Dream map push time"></select></div>
     <div class="maps"><div><h3>Before: empty memory</h3><div id="mapB"></div></div><div><h3 id="mapAT">After: published memory</h3><div id="mapA"></div></div></div>
     <p style="color:var(--dim)">Click a cell to load that run above. Blank cells have not been run yet.</p></div>
-  <div class="panel"><h2>How the memory got here</h2><div id="hist"></div></div>
-  <div class="panel"><h2>What memory could not fix yet</h2><div id="unfixed"></div></div>
+  <div class="panel"><h2>Memory history</h2><div id="hist"></div></div>
+  <div class="panel"><h2>Unresolved cases</h2><div id="unfixed"></div></div>
 </div>
 
 </main>
@@ -103,11 +115,22 @@ function initControls(){
   $('dirs').onclick=e=>{if(e.target.dataset.d!==undefined){S.dir=+e.target.dataset.d;sync()}};
   ['force','at','fric'].forEach(i=>$(i).oninput=sync);
   $('memE').onclick=()=>{S.mem='empty';sync()};$('memP').onclick=()=>{S.mem='published';sync()};
-  $('run').onclick=()=>start(S.mem);
-  $('both').onclick=()=>{start('empty');start('published')};
+  $('run').onclick=()=>{
+    start(S.mem);
+    revealResult(panels[S.mem].el);
+  };
+  $('both').onclick=()=>{
+    start('empty');
+    start('published');
+    revealResult($('results-title'));
+  };
   sync();
 }
-function idle(mem){panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="idle"><span class="trace-icon" aria-hidden="true"></span><p>No run yet. Press Run.</p></div>`}
+function revealResult(el) {
+  el.focus({preventScroll:true});
+  el.scrollIntoView({block:'nearest'});
+}
+function idle(mem){panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="idle"><span class="trace-icon" aria-hidden="true"></span><p>Awaiting a run</p></div>`}
 function waiting(mem,text,sub){panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="verdict wait"><span class="spin"></span>${esc(text)}</div><div class="what">${esc(sub)}</div>`}
 function fail(mem,text){panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="verdict timeout">ERROR</div><div class="what">${esc(text)}</div>`}
 
@@ -134,7 +157,7 @@ async function start(mem,live,custom){
 function show(mem,r,replayed,b,note){
   const p=panels[mem],word={pass:'PASS',fall:'FALL',timeout:'TIMEOUT'}[r.result];
   const h=r.min_height_m,low=h!=null&&h<S.fallLine;
-  const vid=r.video?`<video src="${r.video}" controls autoplay muted loop playsinline></video>`:`<div class="novideo">No video for this run</div>`;
+  const vid=r.video?`<video src="${r.video}" controls autoplay muted loop playsinline></video>`:`<div class="novideo">No video recorded</div>`;
   const src=r.fake?`<span class="fake">FAKE simulator result ${esc(r.id8)}</span>`:(replayed?`replayed from run ${esc(r.id8)}`:`live run ${esc(r.id8)}`);
   p.el.innerHTML=`${resultHeading(mem)}${r.fake?'<span class="fake">FAKE</span>':''}
   <div class="verdict ${r.result}">${word}${r.result==='fall'&&r.fell_at_s!=null?` <span class="fall-time">at ${r.fell_at_s.toFixed(2)} s</span>`:''}</div>
@@ -187,7 +210,7 @@ function grid(el,cells,side,at){
   el.innerHTML=h+'</table>';
   el.onclick=async e=>{const id=e.target.dataset.run;if(!id)return;const mem=e.target.dataset.side==='before'?'empty':'published';
     const r=await (await fetch('/api/run/'+id)).json();if(r.error)return;
-    const p=r.params;show(mem,r,true,{push_n:p.push_n||0,push_dir_deg:p.push_dir_deg||0,push_at_s:p.push_at_s||3,friction:p.friction||1,video:false});window.scrollTo({top:0,behavior:'smooth'})};
+    const p=r.params;show(mem,r,true,{push_n:p.push_n||0,push_dir_deg:p.push_dir_deg||0,push_at_s:p.push_at_s||3,friction:p.friction||1,video:false});revealResult(panels[mem].el)};
 }
 
 async function loadState(){
@@ -195,7 +218,7 @@ async function loadState(){
   const first=!S.loaded;S.loaded=true;S.version=st.version;S.fallLine=st.fall_line_m;S.fake=st.fake;S.cells=st.dream;
   $('sub').textContent=`Published memory v${st.version} · ${st.runs} past runs ready for instant replay`;
   $('fakeflag').textContent=st.fake?'FAKE SIMULATOR MODE':'';
-  $('memP').textContent=`Published memory (v${st.version})`;$('mapAT').textContent=`After: published memory (v${st.version})`;
+  $('memP').textContent=`Published (v${st.version})`;$('mapAT').textContent=`After: published memory (v${st.version})`;
   if(first){idle('empty');idle('published')}
   $('mem').innerHTML='<ul>'+st.memory.settings.map(s=>`<li>${esc(s)}</li>`).join('')+'</ul>'+(st.memory.rules.length?st.memory.rules.map(r=>`<p class="rule">${esc(r)}</p>`).join(''):'<p>No in-run rules.</p>');
   const sb=st.history.scoreboard,cases=[...new Set(sb.flatMap(r=>Object.keys(r.results)))].sort();

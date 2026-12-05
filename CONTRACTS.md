@@ -46,6 +46,15 @@ A case can also be a whole episode in one run (see `cases/case_005.json`):
   `picked_up_times`, `push_outcomes`, `learned_reflex` and `events`.
   Without `recover`, any fall fails the case, as before.
 
+Each run also saves `walk_sensed.jsonl` beside `walk_smoke.jsonl`: one row per
+sensing update (50 Hz, from 0.5 s after walking starts, and on through any fall
+and stand-up) with `t_s`, `side_speed`, `v_side` and `v_forward` (signed body
+speeds, m/s), `tilt`, `tilt_rate`, `height` (base z, m), `cmd_forward`,
+`reflex_active`, `pushing` (ground truth for labels only) and `down`. Its last
+line is `{"summary": {"fell_at_s", "fall_times", "picked_up_times",
+"push_times", "result", "run_id"}}`. `run_id` may be empty: the run id is always
+the name of the folder the runner downloads into. `walk_smoke.jsonl` is unchanged.
+
 Keep one `none` case: a plain walk on normal ground that must always pass. It
 is the check that a fix has not made the robot slow everywhere.
 

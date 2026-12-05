@@ -344,6 +344,7 @@ def walk_smoke(
     falls: list[float] = []
     picked_up: list[float] = []
     events: list[dict] = []
+    sensed_rows: list[dict] = []  # every sensing update (50 Hz), written once at the end as walk_sensed.jsonl
     sense = {
         "step": 0,
         "now": {"side_speed": 0.0, "tilt": 0.0, "tilt_rate": 0.0},
@@ -440,6 +441,20 @@ def walk_smoke(
             "tilt_rate": math.hypot(float(angular[0]), float(angular[1])),
         }
         fallen = up < FALL_UP_Z or z < FALL_HEIGHT_M  # the same fall test as the run's verdict
+        if t >= SETTLE_S + SENSE_GRACE_S:  # the fine log keeps going through a fall and a stand-up
+            sensed_rows.append({
+                "t_s": round(t, 3),
+                "side_speed": round(now["side_speed"], 4),
+                "v_side": round(-math.sin(heading) * float(linear[0]) + math.cos(heading) * float(linear[1]), 4),
+                "v_forward": round(math.cos(heading) * float(linear[0]) + math.sin(heading) * float(linear[1]), 4),
+                "tilt": round(now["tilt"], 4),
+                "tilt_rate": round(now["tilt_rate"], 4),
+                "height": round(z, 4),
+                "cmd_forward": float(state["walk"][0]) if state["phase"] == "walk" else 0.0,
+                "reflex_active": bool(sense["active"]),
+                "pushing": state["pushing"],  # ground truth, for labels only: the robot cannot sense this
+                "down": fallen or sense["down"] or state["phase"] != "walk",
+            })
         if state["phase"] == "down":
             still = float(np.linalg.norm(linear)) < RECOVER_STILL_MPS and float(np.linalg.norm(angular)) < RECOVER_STILL_MPS
             if still or t >= state["phase_until"]:
@@ -637,6 +652,17 @@ def walk_smoke(
             f.write(json.dumps(row) + "\n")
         f.write(json.dumps({"summary": summary}) + "\n")
     run.add_artifact(str(log_path), description="Base pose at 10 Hz, then a summary line")
+    sensed_path = log_path.with_name("walk_sensed.jsonl")
+    sensed_summary = {
+        "fell_at_s": round(falls[0], 3) if falls else None, "fall_times": summary["fall_times"],
+        "picked_up_times": summary["picked_up_times"], "push_times": starts, "result": result,
+        "run_id": str(getattr(run, "scenario_run_id", None) or getattr(run, "id", None) or ""),
+    }
+    with sensed_path.open("w") as f:
+        for row in sensed_rows:
+            f.write(json.dumps(row) + "\n")
+        f.write(json.dumps({"summary": sensed_summary}) + "\n")
+    run.add_artifact(str(sensed_path), description="What the robot sensed at 50 Hz, then a summary line")
     if frames:
         thumbs = [Image.fromarray(f).resize((480, round(480 * f.shape[0] / f.shape[1]))) for f in frames]
         sheet = Image.new("RGB", (480 * len(thumbs), thumbs[0].height))

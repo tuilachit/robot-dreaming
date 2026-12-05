@@ -49,8 +49,9 @@ def run_case(case, memory, *, backend="antioch", output_dir="outputs", session=N
             if not run["results"] or "distance_x_m" not in run["results"]:
                 raise RuntimeError(f"Antioch run {run_id} has no completed walk: {record.get('error')}")
             names = ["walk_smoke.jsonl"]
-            if "walk_smoke_frames.png" in record["artifacts"]:
-                names.append("walk_smoke_frames.png")
+            for optional in ("walk_smoke_frames.png", "walk_sensed.jsonl"):
+                if optional in record["artifacts"]:
+                    names.append(optional)
             client.scenario.download(run_id, artifacts=names, output=folder)
     elif backend == "fake":
         from fmo.fake_sim import simulate

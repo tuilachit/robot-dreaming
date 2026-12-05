@@ -2,7 +2,8 @@
 
 This is the first step toward `walk_to_goal`. It proves that the policy loads on
 Antioch, that a velocity command moves the robot, and that a fall is detected.
-`friction` and `speed_mps` are exposed so the same scenario can be pushed into failure.
+`friction`, `speed_mps` and a timed push (`push_n`, `push_at_s`, `push_duration_s`,
+`push_dir_deg`) are exposed so the same scenario can be pushed into failure.
 """
 
 import json
@@ -36,9 +37,21 @@ def walk_smoke(
     turn_rate: float = antioch.param(0.0, ge=-2.0, le=2.0, description="Yaw rate command, rad/s"),
     duration_s: float = antioch.param(5.0, ge=1.0, le=30.0, description="Walking time after settling"),
     friction: float = antioch.param(1.0, ge=0.02, le=2.0, description="Ground static and dynamic friction"),
+    push_n: float = antioch.param(
+        0.0, ge=0.0, le=5000.0, description="Push force on the base, N; 0 = no push"
+    ),
+    push_at_s: float = antioch.param(3.0, ge=0.0, le=31.0, description="Push start, s from scenario start"),
+    push_duration_s: float = antioch.param(0.2, ge=0.01, le=2.0, description="How long the push lasts, s"),
+    push_dir_deg: float = antioch.param(
+        90.0,
+        ge=-180.0,
+        le=180.0,
+        description="Push direction in the ground plane; 0 = +x (forward), 90 = +y (left)",
+    ),
 ) -> None:
     import numpy as np
     import torch
+    from isaacsim.core.experimental.prims import RigidPrim
     from isaacsim.core.simulation_manager import SimulationManager
     from isaacsim.core.simulation_manager.impl.isaac_events import IsaacEvents
     from isaacsim.core.utils.viewports import set_camera_view
@@ -50,9 +63,15 @@ def walk_smoke(
     world.scene.add_default_ground_plane(static_friction=friction, dynamic_friction=friction, restitution=0.0)
     UsdLux.DomeLight.Define(antioch.stage(), "/World/Light").CreateIntensityAttr(1500)
     spot = SpotFlatTerrainPolicy(prim_path="/World/Spot", position=[0.0, 0.0, 0.8])
+    # Articulation has no apply_forces, so the push goes through a RigidPrim on the root link (Spot's body).
+    base_path = spot.robot.link_paths[0][0]
+    base = RigidPrim(base_path)
     world.reset()
 
-    state = {"ready": False, "t": 0.0, "walk": None, "still": None}
+    push_dir = np.array([math.cos(math.radians(push_dir_deg)), math.sin(math.radians(push_dir_deg)), 0.0])
+    push_force = (push_n * push_dir).reshape(1, 3)
+    push_end_s = push_at_s + push_duration_s
+    state = {"ready": False, "t": 0.0, "walk": None, "still": None, "push_steps": 0, "pushing": False}
 
     def on_physics_step(dt: float, _context: object) -> None:
         if not spot.robot.is_physics_tensor_entity_valid():
@@ -67,6 +86,11 @@ def walk_smoke(
             return
         state["t"] += dt
         spot.forward(dt, state["walk"] if state["t"] >= SETTLE_S else state["still"])
+        # External forces last one physics step, so re-apply on every step of the window.
+        state["pushing"] = push_n > 0 and push_at_s <= state["t"] < push_end_s
+        if state["pushing"] and base.is_physics_tensor_entity_valid():
+            base.apply_forces(push_force)
+            state["push_steps"] += 1
 
     callback_id = SimulationManager.register_callback(on_physics_step, IsaacEvents.POST_PHYSICS_STEP)
 
@@ -85,6 +109,7 @@ def walk_smoke(
     fell_at_s = None
     next_log_s = 0.0
     start_xy = None
+    peak_push_speed = 0.0  # base velocity along the push direction, in the 1 s after the push starts
 
     try:
         for _ in range(round((SETTLE_S + duration_s) / RENDER_DT)):
@@ -100,6 +125,9 @@ def walk_smoke(
             if start_xy is None:
                 start_xy = (x, y)
             t = state["t"]
+            if push_n > 0 and push_at_s <= t < push_at_s + 1.0:
+                lin_vel = spot.robot.get_velocities()[0].numpy()[0]
+                peak_push_speed = max(peak_push_speed, float(np.dot(lin_vel, push_dir)))
             if t >= SETTLE_S:
                 min_height = min(min_height, z)
                 min_up_z = min(min_up_z, up_z)
@@ -119,6 +147,7 @@ def walk_smoke(
                         "yaw_rad": round(yaw, 4),
                         "up_z": round(up_z, 4),
                         "friction": friction,
+                        "push_n": push_n if push_at_s <= t < push_end_s else 0.0,
                         "cmd": [speed_mps if commanding else 0.0, 0.0, turn_rate if commanding else 0.0],
                         "upright": fell_at_s is None,
                     }
@@ -143,6 +172,7 @@ def walk_smoke(
         run.add_artifact(str(sheet_path), description=f"Viewport every {FRAME_EVERY_S:g} s, left to right")
 
     ready = state["ready"] and start_xy is not None
+    base_mass_kg = float(base.get_masses().numpy().reshape(-1)[0])
     dx = rows[-1]["pos"][0] - start_xy[0] if ready else 0.0
     dy = rows[-1]["pos"][1] - start_xy[1] if ready else 0.0
     run.add_results(
@@ -156,9 +186,17 @@ def walk_smoke(
             "sim_time_s": state["t"],
             "physics_device": str(spot.robot._device),
             "physics_engine": str(SimulationManager.get_active_physics_engine()),
+            "push_n": push_n,
+            "push_steps_applied": state["push_steps"],
+            "push_impulse_ns": push_n * state["push_steps"] * PHYSICS_DT,
+            "push_peak_speed_mps": peak_push_speed,
+            "base_path": base_path,
+            "base_mass_kg": base_mass_kg,
         }
     )
     run.check("policy initialised and stepped", ready and state["t"] > SETTLE_S)
+    if push_n > 0:
+        run.check("push applied", state["push_steps"] > 0)
     run.check("did not fall", fell_at_s is None)
     if abs(speed_mps) > 0.1:
         expected = speed_mps * duration_s

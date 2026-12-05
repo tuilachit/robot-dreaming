@@ -42,6 +42,33 @@ uv run antioch scenario run walk_smoke --no-stream --set friction=0.1 --set spee
 uv run antioch scenario run walk_smoke --no-stream --set friction=0.05,0.1,0.2 --set speed_mps=1.0,2.0
 ```
 
+### Push the robot
+
+A push is a horizontal force on Spot's body (its root link), applied on every
+physics step of a time window. The walking policy is never told about it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `push_n` | 0 | Push force, N. 0 means no push |
+| `push_at_s` | 3.0 | Push start, s from scenario start (walking starts at 1 s) |
+| `push_duration_s` | 0.2 | How long the push lasts, s |
+| `push_dir_deg` | 90 | Direction in the ground plane: 0 = forward (+x), 90 = left (+y) |
+
+```bash
+# One push to the left, 2 s into the walk
+uv run antioch scenario run walk_smoke --no-stream --set push_n=800
+
+# Find the force where Spot starts to fall
+uv run antioch scenario run walk_smoke --no-stream --parallel 3 --set push_n=300,800,1500
+```
+
+A pushed run adds a **push applied** check, which fails if the force never
+reached the body. It also adds these results: `push_steps_applied`,
+`push_impulse_ns` (force × time actually applied), `push_peak_speed_mps` (base
+speed along the push direction in the second after the push starts),
+`base_path` and `base_mass_kg`. The pose log carries `push_n` on each line:
+the force at that moment, or 0.
+
 ## See it
 
 ### Live, in the Antioch Console
@@ -113,7 +140,9 @@ upright. Physics ran on the CPU with PhysX.
   (0.5.748): the scenario saves still frames instead of a video.
 - Physics runs on the CPU. NVIDIA's own Spot example runs it on the GPU; try
   that first if walking looks unstable.
-- The ground is flat. Slopes, pushes and obstacles are not built yet.
+- The ground is flat. Slopes and obstacles are not built yet.
+- The push has not yet been confirmed on Antioch, and the force that makes
+  Spot fall is not known yet.
 
 ## Troubleshooting
 

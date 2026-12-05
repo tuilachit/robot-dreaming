@@ -1,0 +1,58 @@
+# Final submission: 3-minute video
+
+Clips for the judges' video, numbered in the order they appear. Every clip is
+from a real Antioch run; the run IDs are listed so anyone can check them in the
+console (`https://console.antioch.com/scenarios/<run id>?org_id=org_HnzN6KJUhcYpReO2`).
+
+## Outline (3:00)
+
+| Time | Section | Clips |
+|---|---|---|
+| 0:00–0:20 | Hook: Spot gets pushed and falls | `01` |
+| 0:20–0:45 | Problem: robots repeat failures; fixes break old cases | `02` (to record) |
+| 0:45–1:45 | The loop: failure, model proposal, gate on every case, publish | `03` (to record) |
+| 1:45–2:20 | Proof: same push without and with memory; then the gust | `04`, `05` |
+| 2:20–2:45 | How it is built, and what is not solved yet (case_001) | `06` (to record) |
+| 2:45–3:00 | Close: memory timeline v0 → v1 → v2 | `06` |
+
+## Clips
+
+| File | What it shows | Run |
+|---|---|---|
+| `clips/01_hook_800N_push_fall.mp4` | 800 N push from the left, Spot falls at 3.98 s (7 s, follow camera, captions) | `0bdad87c46f84a52967f4ab8c4ec496d` |
+| `clips/04_proof_before_after_1000N.mp4` | Side by side, 1920x1080: no memory falls at 3.38 s; memory v2 stays up | `3845dfd22cd04627847c9b95f8f25c57` vs `7312c24d18914050bb2dadc6e4d44bbe` |
+| `clips/04a_before_no_memory_1000N.mp4` | The no-memory run alone | `3845dfd22cd04627847c9b95f8f25c57` |
+| `clips/04b_after_memory_v2_1000N.mp4` | The memory v2 run alone; the reflex fires at 3.02 s | `7312c24d18914050bb2dadc6e4d44bbe` |
+
+| `clips/05_generalise_gust_before_after.mp4` | Side by side, 1920x1080: a 250 N wind gust held for 1.5 s. No memory falls at 4.90 s; memory v2 stays up | `65de58d887cf4b15ae3f398440b2cf51` vs `002d6c31e62b400590a6861535c4c041` |
+| `clips/05a_gust_no_memory.mp4` | The gust without memory alone | `65de58d887cf4b15ae3f398440b2cf51` |
+| `clips/05b_gust_memory_v2.mp4` | The gust with memory v2 alone; the reflex fires at 3.10 s | `002d6c31e62b400590a6861535c4c041` |
+
+Facts for the voice-over on `05`: the brain never saw a gust. Every push in its
+journal and in the saved cases lasted 0.2 s; this one is a quarter of the force
+(250 N) held 7.5 times as long (1.5 s). The reflex learned from the shove still
+fired (at 3.10 s, 0.1 s into the gust) and Spot walked on 4.8 m. Without memory
+it is blown 9.9 m sideways and ends upside down. One case, not a sweep: say "it
+carried over to a gust", not "it handles all wind".
+
+Facts for the voice-over on `04`: same 1000 N push from the left at 3.0 s, same
+code (`main` at 5b1a97e). Memory v2 holds one learned reflex: when sideways body
+speed passes 0.6 m/s, raise the walking policy's output gain to 1.2. It fired
+0.02 s after the push started. Without it Spot ends upside down; with it Spot
+walks on 4.0 m.
+
+## To record (screen captures)
+
+- `02`: a failed run's page in the Antioch console, and its Telemetry tab (3D
+  view with the push arrow and the "fell at" marker). Use run `3845dfd2`.
+- `03`: the brain loop running (`uv run python -m fmo.demo ...` with an
+  OpenAI key in `.env`), then `memory/MEMORY_CARD.md`: the rule in force, its
+  4/4 gate proof, and the table of rejected tries.
+- `06`: a simple diagram of the parts, and the memory timeline.
+
+## Make another side-by-side
+
+```bash
+uv run antioch scenario download RUN_ID --artifact walk_smoke_video_frames.zip --output outputs/video_RUN_ID.zip
+uv run --with imageio-ffmpeg python final_submission/side_by_side.py LEFT.zip RIGHT.zip OUT.mp4 "Left label" "Right label" "Footer text"
+```

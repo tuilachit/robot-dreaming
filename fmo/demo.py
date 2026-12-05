@@ -58,7 +58,8 @@ def main(argv=None):
     for lesson in outcome["rejected"]:
         verified = lesson.get("verified", {})
         print(f"  rejected: {_show(lesson)}")
-        print(f"            gate: this case {verified.get('target_result')}, broke {verified.get('broke')}")
+        print(f"            gate: this case {verified.get('target_result')}, broke {verified.get('broke')}, "
+              f"worsened {verified.get('worsened')}")
     if not outcome["ok"] and args.adapter:
         variants = []
         if args.adapter_variants:
@@ -68,7 +69,8 @@ def main(argv=None):
         outcome = loop.fit_adapter(case, cases, run_case, args.memory, budget=args.adapter, variants=variants)
         for lesson in outcome.get("rejected", []):
             print(f"  rejected: {_show(lesson)}")
-            print(f"            gate: this case {lesson['verified']['target_result']}, broke {lesson['verified']['broke']}")
+            print(f"            gate: this case {lesson['verified']['target_result']}, broke {lesson['verified']['broke']}, "
+                  f"worsened {lesson['verified'].get('worsened')}")
     if not outcome["ok"]:
         print(f"Nothing passed the gate. Memory is unchanged. {outcome.get('reason', '')}")
         print(f"Memory card: {card.write(args.memory)}")

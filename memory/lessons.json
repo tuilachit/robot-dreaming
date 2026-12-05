@@ -66,5 +66,33 @@
       "broke": [],
       "target_result": "pass"
     }
+  },
+  {
+    "set": {
+      "max_speed": 1.3
+    },
+    "why": "Spot stayed upright but lost forward distance to the backward push, so a higher forward command should build a distance buffer before impact and help recover lost ground afterward.",
+    "by": "openai",
+    "source_case": "case_007",
+    "id": "L005",
+    "verified": {
+      "passed": 4,
+      "total": 5,
+      "broke": [],
+      "target_result": "pass"
+    },
+    "status": "withdrawn",
+    "withdrawn": {
+      "version": 4,
+      "event": "E000110",
+      "worsened": [
+        "case_001"
+      ],
+      "reason": "Published as v4, then withdrawn. case_001 (floor friction 0.1) got worse, from timeout to fall, and the gate of the time only checked cases that had been passing. The fix bought distance, not stability: the head-on push costs about as much ground at 1.3 m/s as at 1.0 m/s.",
+      "runs": {
+        "case_001 before (timeout)": "0e9df9c2c9ac4dcaa3c6821a92de2203",
+        "case_001 after (fall)": "5a22f35df6074525b668d66b15bba30b"
+      }
+    }
   }
 ]

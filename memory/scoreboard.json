@@ -43,6 +43,42 @@
     }
   },
   {
+    "version": 2,
+    "event": "case_007 added: 800 N head-on push from the front, against the walk (found by Roy's direction map)",
+    "results": {
+      "case_001": "timeout",
+      "case_002": "pass",
+      "case_003": "pass",
+      "case_004": "pass",
+      "case_007": "timeout"
+    }
+  },
+  {
+    "version": 4,
+    "event": "lesson L005 for case_007. WITHDRAWN (E000110): case_001 went from timeout to fall, which the gate did not check at the time",
+    "results": {
+      "case_001": "fall",
+      "case_002": "pass",
+      "case_003": "pass",
+      "case_004": "pass",
+      "case_007": "pass"
+    },
+    "time_to_fix_s": 614.7413528329926,
+    "rejected": 0,
+    "withdrawn": "E000110"
+  },
+  {
+    "version": 2,
+    "event": "v4 withdrawn (E000110), memory is v2 again: v2 results under the current physics, unchanged from the case_007 row (no new runs)",
+    "results": {
+      "case_001": "timeout",
+      "case_002": "pass",
+      "case_003": "pass",
+      "case_004": "pass",
+      "case_007": "timeout"
+    }
+  },
+  {
     "version": 3,
     "event": "lessons L004 for case_006",
     "results": {

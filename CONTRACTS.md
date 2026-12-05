@@ -31,6 +31,48 @@ Lives in `cases/case_NNN.json`.
 - `failure.kind`: `fall` or `timeout`. It is `null` for a case that passes at
   the default settings.
 
+A case can also be a whole episode in one run (see `cases/case_005.json`):
+
+- `sabotage.params.push_times`: a list of push start times, in place of
+  `push_at_s`. Every push has the same force, direction and length.
+- `sabotage.params.push_dirs` and `push_forces`: optional lists beside
+  `push_times`, one value per push (`examples/three_pushes.json`). `push_dirs`
+  replaces `push_dir_deg` and is measured from the robot's heading when that
+  push starts: 90 is the robot's left, -90 its right, 180 a head-on push from
+  the front. A fall and a stand-up turn the robot, and `push_dir_deg` is in the
+  world frame, so without `push_dirs` a second push "at 90" is no longer a push
+  to the robot's left. The run's results gain `push_dirs`, `push_forces`,
+  `push_frame` and `push_world_dirs`; the summary line of `walk_smoke.jsonl`
+  gains `pushes` (per push: time, direction, force, outcome, heading).
+- `fmo.pushes` reads a finished run and reports every push on its own. A push
+  that ended in a fall, or that the robot survived but which cost it 1 m or
+  more of forward progress in the next 3 s (a stall), is saved as a
+  single-push case under `outputs/<run id>/observed_cases/`. Nothing is added
+  to `cases/` by this.
+- `recover: true`: after a fall the robot is stood back up where it fell and
+  walks on. This is a simulator reset standing in for an operator. It is not a
+  get-up skill of the walking policy.
+- `learn`: `true` lets the robot learn a reflex inside the run, trying fixes
+  recalled from memory (`fmo.memory.learn_candidates`: verified fixes first,
+  then untested ideas). A list of settings, such as
+  `[{"adapt_stance": 0.1}, {"adapt_gain": 1.2}]`, makes it try exactly those.
+  `learn` needs `recover`.
+- Verdict with `recover`: the run is judged on the LAST push. It passes if the
+  robot stayed up through the last push and covered `min_distance_m`. Earlier
+  falls are what it learns from, so they do not fail the case, but they are
+  always reported: the run's results have `falls`, `fall_times`,
+  `picked_up_times`, `push_outcomes`, `learned_reflex` and `events`.
+  Without `recover`, any fall fails the case, as before.
+
+Each run also saves `walk_sensed.jsonl` beside `walk_smoke.jsonl`: one row per
+sensing update (50 Hz, from 0.5 s after walking starts, and on through any fall
+and stand-up) with `t_s`, `side_speed`, `v_side` and `v_forward` (signed body
+speeds, m/s), `tilt`, `tilt_rate`, `height` (base z, m), `cmd_forward`,
+`reflex_active`, `pushing` (ground truth for labels only) and `down`. Its last
+line is `{"summary": {"fell_at_s", "fall_times", "picked_up_times",
+"push_times", "result", "run_id"}}`. `run_id` may be empty: the run id is always
+the name of the folder the runner downloads into. `walk_smoke.jsonl` is unchanged.
+
 Keep one `none` case: a plain walk on normal ground that must always pass. It
 is the check that a fix has not made the robot slow everywhere.
 

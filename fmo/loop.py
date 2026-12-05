@@ -5,7 +5,9 @@
 Both publish only if the verify gate passes.
 """
 
+import json
 import time
+from pathlib import Path
 
 from fmo import report
 from fmo import verify as gate
@@ -37,8 +39,26 @@ def _log_proposal(journal, case, memory, lesson, *because):
                           refs=[event["id"] for event in because])
 
 
+def next_lesson_id(memory_dir, journal):
+    """A lesson id that no earlier proposal has used, published or not.
+
+    Counting only the published lessons gave every rejected proposal the same id as
+    the next one. The journal holds every proposal, so the highest id is read from both.
+    """
+    used = [lesson.get("id") for lesson in load_lessons(memory_dir)]
+    used += [event["data"].get("lesson") for event in journal.filter("proposal")]
+    numbers = [int(name[1:]) for name in used if isinstance(name, str) and name[:1] == "L" and name[1:].isdigit()]
+    return f"L{max(numbers, default=0) + 1:03d}"
+
+
+def _verified(check, case):
+    """What the gate found for a lesson, kept on the lesson itself."""
+    return {"passed": check["passed"], "total": check["total"], "broke": check["broke"], "worsened": check["worsened"],
+            "target_result": check["results"].get(case["id"])}
+
+
 def _log_gate(journal, case, memory, check, proposal, mark):
-    data = {name: check[name] for name in ("ok", "fixed", "broke", "passed", "total", "results")}
+    data = {name: check[name] for name in ("ok", "fixed", "broke", "worsened", "reason", "passed", "total", "results")}
     return journal.append("gate", "gate", data, case=case and case["id"], version=memory["version"],
                           refs=[proposal["id"]] if proposal else [], runs=journal.runs_since(mark))
 
@@ -66,24 +86,18 @@ def fix_failure(case, rows, cases, run_case, memory_dir=MEMORY_DIR, use_model=No
     baseline = gate.baseline(memory, cases, run_case, memory_dir, known={case["id"]: case["failure"]["kind"]})
     rejected = []
     lessons = load_lessons(memory_dir)
-    lesson_id = f"L{len(lessons) + 1:03d}"
     for _ in range(max_tries):
         try:
             lesson = propose_lesson(case, rows, memory, tried=rejected, use_model=use_model, past=recall(journal, case))
         except (ValueError, KeyError) as error:
             rejected.append({"set": {}, "why": f"Proposal was not allowed: {error}", "source_case": case["id"]})
             continue
-        lesson["id"] = lesson_id
+        lesson["id"] = next_lesson_id(memory_dir, journal)  # a fresh id for every proposal, kept or rejected
         proposal = _log_proposal(journal, case, memory, lesson, failure)
         mark = journal.mark()
         check = gate.verify(with_lesson(memory, lesson), cases, run_case, baseline, target_id=case["id"])
         checked = _log_gate(journal, case, memory, check, proposal, mark)
-        lesson["verified"] = {
-            "passed": check["passed"],
-            "total": check["total"],
-            "broke": check["broke"],
-            "target_result": check["results"].get(case["id"]),
-        }
+        lesson["verified"] = _verified(check, case)
         if not check["ok"]:
             rejected.append(lesson)
             continue
@@ -105,11 +119,84 @@ def fix_failure(case, rows, cases, run_case, memory_dir=MEMORY_DIR, use_model=No
             "time_to_fix_s": None}
 
 
+def learned_in_run(folder):
+    """What one run learned, read from its saved record: the reflex, the event timeline and the case."""
+    folder = Path(folder)
+    run = json.loads((folder / "run.json").read_text())
+    results = run.get("results") or {}
+    learned = results.get("learned_reflex")
+    return {
+        "run": str(run.get("scenario_run_id", folder.name)),
+        "case": json.loads((folder / "case.json").read_text()) if (folder / "case.json").is_file() else None,
+        "learned": json.loads(learned) if isinstance(learned, str) and learned else learned or None,
+        "events": json.loads(results["events"]) if isinstance(results.get("events"), str) and results["events"] else [],
+        "result": results.get("result"),
+        "falls": results.get("falls"),
+        "push_outcomes": results.get("push_outcomes"),
+    }
+
+
+def consolidate_run(folder, cases, run_case, memory_dir=MEMORY_DIR):
+    """Turn what the robot learned inside one run into long-term memory, if the verify gate agrees.
+
+    `folder` is the run's output folder (run.json and case.json). The reflex the run learned is kept
+    only if it HELD a push in that run. It becomes a lesson (`by: "in-run"`), is journalled with the
+    run id, and is published only if every saved case still passes with it. Until then it is provisional.
+    """
+    found = learned_in_run(folder)
+    learned, case = found["learned"], found["case"]
+    memory = load_active(memory_dir)
+    journal = Journal(memory_dir)
+    if not learned or not learned.get("held"):
+        reason = "the run learned no reflex" if not learned else "the learned reflex did not hold a push in the run"
+        return {"ok": False, "lesson": None, "reason": reason, "version": memory["version"], "run": found["run"]}
+    when = {"signal": learned["signal"], "above": learned["threshold"]}
+    if any(rule["when"] == when and rule["set"] == learned["fix"] for rule in memory.get("rules", [])):
+        return {"ok": False, "lesson": None, "reason": "memory already has this reflex", "version": memory["version"],
+                "run": found["run"]}
+    run_case = traced(run_case, journal)
+    lessons = load_lessons(memory_dir)
+    times = {name: [event["t_s"] for event in found["events"] if event["event"] == name] for name in ("fall", "armed", "held")}
+    lesson = {
+        "id": f"L{len(lessons) + 1:03d}", "set": learned["fix"], "when": when, "by": "in-run",
+        "why": (f"Learned inside run {found['run']}: fell at {times['fall']} s, armed candidate {learned['candidate']} "
+                f"on {learned['signal']} above {learned['threshold']:g} at {times['armed']} s, held a push at {times['held']} s."),
+        "source_case": case and case["id"], "source_run": found["run"], "provisional": True,
+    }
+    data = {"set": lesson["set"], "when": when, "why": lesson["why"], "lesson": lesson["id"], "provisional": True,
+            "events": found["events"]}
+    proposal = journal.append("proposal", "in-run", data, case=case and case["id"], version=memory["version"],
+                              runs=[found["run"]])
+    mark = journal.mark()
+    candidate = with_lesson(memory, lesson)
+    target = case["id"] if case and case["id"] in {saved["id"] for saved in cases} else None
+    # The source run is itself this case's result under the current memory, so it is not run again.
+    known = {target: "pass"} if target and found["result"] == "pass" else None
+    baseline = gate.baseline(memory, cases, run_case, memory_dir, known=known)
+    check = gate.verify(candidate, cases, run_case, baseline, target_id=target)
+    checked = _log_gate(journal, case, memory, check, proposal, mark)
+    lesson["verified"] = {"passed": check["passed"], "total": check["total"], "broke": check["broke"],
+                          "target_result": check["results"].get(target) if target else None}
+    if not check["ok"]:
+        return {"ok": False, "lesson": lesson, "reason": f"the gate refused it: broke {check['broke']}, fixed {check['fixed']}",
+                "version": memory["version"], "run": found["run"], "results": check["results"]}
+    del lesson["provisional"]
+    candidate.setdefault("fixes", [])
+    if lesson["set"] not in [fix["set"] for fix in candidate["fixes"]]:
+        candidate["fixes"].append({"set": lesson["set"], "lesson": lesson["id"]})
+    published = publish(candidate, memory_dir)
+    save_lessons([*lessons, lesson], memory_dir)
+    _log_publish(journal, case, published, lesson, [proposal, checked], source_run=found["run"])
+    report.record(published["version"], check["results"], f"lesson {lesson['id']} learned in run {found['run']}", memory_dir)
+    return {"ok": True, "lesson": lesson, "version": published["version"], "run": found["run"], "results": check["results"]}
+
+
 def consolidate(cases, run_case, memory_dir=MEMORY_DIR, use_model=None):
     """Replace the published lessons with rules, if the rules pass the gate."""
     memory = load_active(memory_dir)
     # Only lessons that apply everywhere need consolidating. A lesson with a `when` is already a rule.
-    lessons = [lesson for lesson in load_lessons(memory_dir) if not lesson.get("when")]
+    # A withdrawn lesson is kept in lessons.json as history, but is no longer part of memory.
+    lessons = [lesson for lesson in load_lessons(memory_dir) if not lesson.get("when") and not lesson.get("withdrawn")]
     done = {lesson_id for rule in memory.get("rules", []) for lesson_id in rule.get("from_lessons", [])}
     lessons = [lesson for lesson in lessons if lesson["id"] not in done]
     if not lessons:
@@ -134,7 +221,7 @@ def consolidate(cases, run_case, memory_dir=MEMORY_DIR, use_model=None):
     check = gate.verify(candidate, cases, run_case, baseline)
     checked = _log_gate(journal, None, memory, check, proposal, mark)
     if not check["ok"]:
-        return {"ok": False, "rules": rules, "reason": f"rules broke {check['broke']}"}
+        return {"ok": False, "rules": rules, "reason": f"the gate rejected the rules: {check['reason']}"}
     published = publish(candidate, memory_dir)
     save_rules(published["rules"], memory_dir)
     _log_publish(journal, None, published, None, [proposal, checked], change={"rules": [rule["id"] for rule in rules]},
@@ -166,7 +253,7 @@ def fit_head(rows, cases, run_case, memory_dir=MEMORY_DIR, holdout=()):
     check = gate.verify(with_head(memory, weights), cases, run_case, baseline)
     checked = _log_gate(journal, None, memory, check, proposal, mark)
     if not check["ok"]:
-        return {"ok": False, "reason": f"the learned layer broke {check['broke']}", **scores}
+        return {"ok": False, "reason": f"the gate rejected the learned layer: {check['reason']}", **scores}
     published = publish(with_head(memory, weights), memory_dir)
     _log_publish(journal, None, published, None, [proposal, checked], what=f"learned layer trained on {len(rows)} runs")
     report.record(published["version"], check["results"], f"learned layer trained on {len(rows)} runs", memory_dir)
@@ -198,7 +285,7 @@ def fit_adapter(case, cases, run_case, memory_dir=MEMORY_DIR, budget=12, variant
         return {"ok": False, "reason": "no adapter in the budget passed the case", **found}
     lessons = load_lessons(memory_dir)
     lesson = {
-        "id": f"L{len(lessons) + 1:03d}", "set": found["set"], "source_case": case["id"], "by": "adapter-search",
+        "set": found["set"], "source_case": case["id"], "by": "adapter-search",
         "why": f"Output adapter trained by search: best of {len(found['history'])} candidates over {found['runs']} runs.",
     }
     signals = case_signals(case)
@@ -209,13 +296,12 @@ def fit_adapter(case, cases, run_case, memory_dir=MEMORY_DIR, budget=12, variant
         scopes.append({"signal": "friction", "below": round((signals["friction"] + 1.0) / 2, 3)})
     rejected = []
     for when in scopes:
-        attempt = {**lesson, **({"when": when} if when else {})}
+        attempt = {"id": next_lesson_id(memory_dir, journal), **lesson, **({"when": when} if when else {})}
         proposal = _log_proposal(journal, case, memory, attempt, failure, searched)
         mark = journal.mark()
         check = gate.verify(with_lesson(memory, attempt), cases, run_case, baseline, target_id=case["id"])
         checked = _log_gate(journal, case, memory, check, proposal, mark)
-        attempt["verified"] = {"passed": check["passed"], "total": check["total"], "broke": check["broke"],
-                               "target_result": check["results"].get(case["id"])}
+        attempt["verified"] = _verified(check, case)
         if not check["ok"]:
             rejected.append(attempt)
             continue
@@ -247,18 +333,17 @@ def apply_lessons(case, new_lessons, cases, run_case, memory_dir=MEMORY_DIR, *, 
     baseline = gate.baseline(memory, cases, run_case, memory_dir, known={case["id"]: case["failure"]["kind"]})
     lessons = load_lessons(memory_dir)
     candidate, proposals, kept = memory, [], []
-    for offset, lesson in enumerate(new_lessons, start=1):
-        lesson = {**lesson, "id": f"L{len(lessons) + offset:03d}", "source_case": case["id"]}
+    for lesson in new_lessons:
+        lesson = {**lesson, "id": next_lesson_id(memory_dir, journal), "source_case": case["id"]}
         candidate = with_lesson(candidate, lesson)
         proposals.append(_log_proposal(journal, case, memory, lesson, failure))
         kept.append(lesson)
     mark = journal.mark()
     check = gate.verify(candidate, cases, run_case, baseline, target_id=case["id"])
     checked = _log_gate(journal, case, memory, check, proposals[-1], mark)
-    verified = {"passed": check["passed"], "total": check["total"], "broke": check["broke"],
-                "target_result": check["results"].get(case["id"])}
+    verified = _verified(check, case)
     if not check["ok"]:
-        return {"ok": False, "verified": verified, "results": check["results"]}
+        return {"ok": False, "verified": verified, "results": check["results"], "reason": check["reason"]}
     published = publish(candidate, memory_dir)
     save_lessons([*lessons, *({**lesson, "verified": verified} for lesson in kept)], memory_dir)
     save_rules(published["rules"], memory_dir)

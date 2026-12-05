@@ -1,8 +1,8 @@
 """The journal: one append-only log of everything the brain did and saw.
 
 `memory/journal.jsonl` is the source of truth for "why does the robot behave
-this way". Every run, failure, proposal, gate check and published change is one
-line. Nothing is edited or deleted. Everything else is derived from it:
+this way". Every run, failure, proposal, gate check, published change and
+withdrawn version is one line. Nothing is edited or deleted. Everything else is derived from it:
 
 - `memory/active.json`  what the robot loads (written by `fmo.memory.publish`)
 - `fmo.evidence`        what was tried, what it proved, and the chain behind a version
@@ -35,6 +35,7 @@ KINDS = {
     "publish": ("version",),  # a change reached memory/active.json
     "search": ("history",),  # an adapter search: every candidate and its score
     "dream": (),  # a replay-with-variation sweep and what it found
+    "withdraw": ("version", "to_version", "why"),  # a published version was taken back; active.json returned to `to_version`
 }
 
 
@@ -63,7 +64,9 @@ def _run_stats(folder):
     if not path.is_file():
         return {}
     results = json.loads(path.read_text()).get("results") or {}
-    return {name: results[name] for name in ("distance_x_m", "min_up_z", "fell_at_s", "reflex_fired", "reflex_first_fired_s") if name in results}
+    kept = ("distance_x_m", "min_up_z", "fell_at_s", "reflex_fired", "reflex_first_fired_s",
+            "falls", "fall_times", "picked_up_times", "push_outcomes", "learned_reflex")
+    return {name: results[name] for name in kept if name in results and results[name] not in ("", None)}
 
 
 class Journal:

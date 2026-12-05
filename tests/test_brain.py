@@ -140,3 +140,18 @@ def test_rules_keep_the_fix_without_slowing_other_cases(memory_dir):
     assert stub_run_case(PLAIN, memory)["result"] == "pass"
     board = report.render(memory_dir)
     assert "| case_001 | pass | pass |" in board and "2/2" in board
+
+
+def test_dream_moves_a_rule_to_the_measured_edge_of_the_hazard(memory_dir):
+    from fmo.sharpen import sharpen
+
+    loop.fix_failure(ICE, ROWS, [PLAIN, ICE], stub_run_case, memory_dir, use_model=False)
+    rule = load_active(memory_dir)["rules"][0]
+    assert rule["when"] == {"signal": "friction", "below": 0.55}  # a guess from one failure
+    found = sharpen(rule["id"], ICE, [0.05, 0.1, 0.2, 0.25, 0.4, 0.6], [PLAIN, ICE], stub_run_case, memory_dir)
+    assert found["ok"] and found["uncovered"] == []
+    assert found["hazard"] == [0.05, 0.1, 0.2, 0.25] and found["safe"] == [0.4, 0.6]
+    assert found["to"] == 0.325  # halfway between the last hazard value and the first safe one
+    memory = load_active(memory_dir)
+    assert memory["version"] == 2 and memory["rules"][0]["when"]["below"] == 0.325
+    assert "dream on" in report.render(memory_dir)

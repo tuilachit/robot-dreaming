@@ -343,7 +343,10 @@ def walk_smoke(
     friction_materials = []
     for prim in antioch.stage().Traverse():
         if prim.HasAPI(UsdPhysics.MaterialAPI):
-            PhysxSchema.PhysxMaterialAPI.Apply(prim).CreateFrictionCombineModeAttr().Set("min")
+            # Only for a floor set slippery. On normal ground (friction 1.0) keep PhysX's default
+            # averaging: "min" there drops foot grip from about 0.75 to 0.5 and changes every push result.
+            if friction < 1.0:
+                PhysxSchema.PhysxMaterialAPI.Apply(prim).CreateFrictionCombineModeAttr().Set("min")
             grip = UsdPhysics.MaterialAPI(prim).GetStaticFrictionAttr().Get()
             friction_materials.append(f"{prim.GetPath()}={grip}")
     world.reset()

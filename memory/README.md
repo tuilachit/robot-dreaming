@@ -31,3 +31,7 @@ When they were merged, main's names were kept and the other branch's were rename
 The journal is in time order, so v4 (published 05:18 UTC, withdrawn 05:36) appears before
 v3 (published 05:46). Main's events `E000101`-`E000109` became `E000111`-`E000119`.
 The next version to publish is v5.
+
+The 1000 N fix (gain 1.2 -> 1.35 on rule RL002) was published on `brain/behaviour` as v4 / `L005`
+one minute before that merge. On main it is v5 / `L006`, and its events `E000129`-`E000144`
+are `E000138`-`E000153`. Its gate ran before the merge, so main's strip case was run afterwards (`E000154`).

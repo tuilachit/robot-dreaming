@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 5,
   "settings": {
     "max_speed": 1.0,
     "turn_speed_cap": 1.0
@@ -12,10 +12,11 @@
         "above": 0.6
       },
       "set": {
-        "adapt_gain": 1.2
+        "adapt_gain": 1.35
       },
       "from_lessons": [
-        "L002"
+        "L002",
+        "L006"
       ]
     },
     {

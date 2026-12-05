@@ -67,9 +67,18 @@ def _write(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n")
 
 
+def _separate_detector(memory):
+    """Move a sensed head from an earlier candidate into its own slot in memory."""
+    head = memory.get("head")
+    if head and head.get("kind", "").startswith("sensed_"):
+        memory.setdefault("detector", head)
+        memory["head"] = None
+    return memory
+
+
 def load_active(memory_dir=MEMORY_DIR):
     default = {"version": 0, "settings": dict(DEFAULT_SETTINGS), "rules": [], "head": None}
-    return _read(Path(memory_dir) / "active.json", default)
+    return _separate_detector(_read(Path(memory_dir) / "active.json", default))
 
 
 def load_lessons(memory_dir=MEMORY_DIR):
@@ -160,7 +169,7 @@ def settings_for_case(memory, case):
     signals = case_signals(case)
     settings = effective_settings(memory, signals)
     head = memory.get("head")
-    if head and head.get("kind") not in ("sensed_fall_v1", "sensed_disturbance_v2"):
+    if head and head.get("kind", "logistic") == "logistic":
         from fmo.head import safe_speed  # The learned layer can only lower the speed.
 
         settings["max_speed"] = safe_speed(head, signals, cap=settings["max_speed"])
@@ -168,9 +177,10 @@ def settings_for_case(memory, case):
 
 
 def with_head(memory, head):
-    """A copy of memory with the learned layer's weights attached. Nothing is published."""
-    candidate = copy.deepcopy(memory)
-    candidate["head"] = head
+    """Attach a speed head or sensed detector without replacing the other model."""
+    candidate = _separate_detector(copy.deepcopy(memory))
+    slot = "detector" if head and head.get("kind", "").startswith("sensed_") else "head"
+    candidate[slot] = copy.deepcopy(head)
     return candidate
 
 

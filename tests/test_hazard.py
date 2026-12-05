@@ -6,8 +6,9 @@ import sys
 import numpy as np
 import pytest
 
+from fmo import card
 from fmo.hazard import SIGNALS, SPEC, FallDetector, SensorWindow
-from fmo.memory import settings_for_case, with_head
+from fmo.memory import load_active, settings_for_case, with_head
 from fmo.train_hazard import alarm_result, counts, fit, load_splits, load_walk, main, scores, train
 
 
@@ -115,6 +116,11 @@ def test_early_alarm_and_survived_push_are_scored_separately(tmp_path):
         "outside_push_alarm_episodes": 0,
         "survived_pushes": 1,
         "survived_pushes_warned": 1,
+        "survived_pushes_recovery_only": 0,
+        "falls_warned": 0,
+        "falls_missed": 0,
+        "falls_warned_with_useful_lead": 0,
+        "falls_warned_late_only": 0,
         "lead_s_by_fall": [],
     }
 
@@ -237,3 +243,69 @@ def test_ground_truth_does_not_change_inputs(tmp_path):
     path = tmp_path / "example/walk_sensed.jsonl"
     path.write_text(path.read_text().replace('"pushing": true', '"pushing": false'))
     np.testing.assert_array_equal(w.windows, load_walk(tmp_path, e).windows)
+
+
+def test_distant_fall_is_separate_from_push(tmp_path):
+    w = load_walk(tmp_path, example(tmp_path, "late", falls=(6.5,)))
+    assert w.disturbances[0].fall is None
+    assert w.times[w.labels == 1][-1] == 3.2
+    result = alarm_result(w, np.array([3.04, 5.1, 6.4]))
+    assert result["survived_pushes_warned"] == 1
+    assert result["lead_s_by_fall"] == pytest.approx([0.1])
+    assert result["outside_push_alarm_episodes"] == 1
+    assert result["falls_warned_with_useful_lead"] == 1
+
+
+def test_unpushed_fall_and_late_warning(tmp_path):
+    w = load_walk(tmp_path, example(tmp_path, "slip", pushes=(), falls=(4.3,)))
+    result = alarm_result(w, np.array([4.0]))
+    assert result["lead_s_by_fall"] == pytest.approx([0.3])
+    assert result["outside_push_alarm_episodes"] == 0
+    late = alarm_result(w, np.array([4.28]))
+    assert late["falls_warned"] == late["falls_warned_late_only"] == 1
+    assert late["falls_warned_with_useful_lead"] == late["falls_missed"] == 0
+    assert alarm_result(w, np.array([2.0]))["falls_missed"] == 1
+
+
+def test_recovery_only_warning_on_survived_push(tmp_path):
+    w = load_walk(tmp_path, example(tmp_path, "survived"))
+    late = alarm_result(w, np.array([3.8]))
+    assert late["survived_pushes_recovery_only"] == 1
+    assert late["survived_pushes_warned"] == late["outside_push_alarm_episodes"] == 0
+
+
+def test_nonquiet_false_alarms_in_totals(tmp_path):
+    path, entries = manifest(tmp_path)
+    stalled = example(tmp_path, "stall", "test", pushes=(), speed=0.5, stalled=True)
+    write(path, [*entries, stalled])
+    raw = tmp_path / "stall/walk_sensed.jsonl"
+    raw.write_text(raw.read_text().replace('"side_speed": 0.1', '"side_speed": 0.8'))
+    _, report = train(path)
+    hand = report["comparison"]["hand_rule"]
+    assert hand["outside_push_alarm_episodes"] == 1 and hand["quiet_walk_alarm_episodes"] == 0
+    assert hand["falls_warned"] == 0 and hand["falls_missed"] == 1
+
+
+def test_speed_model_and_detector_can_be_updated_independently(tmp_path):
+    mem = {"version": 1, "settings": {}, "head": None, "rules": []}
+    speed = {
+        "kind": "logistic",
+        "trained_on": 3,
+        "weights": [0] * 5,
+        "mean": [0] * 5,
+        "std": [1] * 5,
+        "bias": 3,
+    }
+    detector = {"kind": SPEC["kind"], "threshold": 0.1}
+    both = with_head(with_head(mem, speed), detector)
+    assert both == with_head(with_head(mem, detector), speed)
+    replaced = with_head(both, dict(speed, trained_on=4))
+    assert replaced["detector"] == detector
+    assert settings_for_case(replaced, {})["max_speed"] == 0.1
+    write(tmp_path / "active.json", replaced)
+    description = card.render(tmp_path)
+    assert "trained on 4 runs" in description and "Early-warning detector" in description
+    legacy = dict(mem, head=detector)
+    write(tmp_path / "active.json", legacy)
+    assert load_active(tmp_path) == with_head(mem, detector)
+    assert with_head(legacy, speed) == both and legacy["head"] == detector

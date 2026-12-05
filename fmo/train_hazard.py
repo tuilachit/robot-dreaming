@@ -14,6 +14,9 @@ from fmo.process import recording, verdict
 # Survived pushes have no fall timestamp. Treat the first second after release as recovery.
 RECOVERY_S = 1.0
 SENSE_GRACE_S = 0.5
+MAX_PUSH_TO_FALL_S = 2.0
+UNATTRIBUTED_LOOKBACK_S = 1.0
+MIN_USEFUL_LEAD_S = 0.10
 
 
 @dataclass
@@ -36,6 +39,7 @@ class Walk:
     labels: np.ndarray  # 1 disturbance, 0 ordinary walking, -1 ambiguous recovery
     falls: list[float]
     disturbances: list[Disturbance]
+    pickups: list[float]
     baseline_times: np.ndarray
     censored_at: float | None
 
@@ -54,7 +58,7 @@ def push_intervals(rows, falls, pickups, end):
     for i, (start, release) in enumerate(pulses):
         boundary = pulses[i + 1][0] if i + 1 < len(pulses) else end + 0.001
         boundary = min(boundary, next((t for t in pickups if t > start), boundary))
-        fall = next((t for t in falls if start <= t < boundary), None)
+        fall = next((t for t in falls if start <= t < boundary and t <= start + MAX_PUSH_TO_FALL_S), None)
         stop = fall if fall is not None else min(release + RECOVERY_S, boundary)
         intervals.append(Disturbance(start, release, stop, fall))
     return intervals
@@ -151,7 +155,7 @@ def load_walk(root, entry):
         label = -1 if outcome == "timeout" else 0
         if event:
             label = 1 if event.fall is not None or row["pushing"] else -1
-        elif any(0 < fall - t <= RECOVERY_S for fall in unattributed):
+        elif any(0 < fall - t <= UNATTRIBUTED_LOOKBACK_S for fall in unattributed):
             # The cause and onset of an unpushed fall are unknown.
             label = -1
         times.append(t)
@@ -178,6 +182,7 @@ def load_walk(root, entry):
         np.array(labels),
         falls,
         intervals,
+        pickups,
         np.array(baseline),
         cutoff,
     )
@@ -251,21 +256,45 @@ def scores(walk, detector):
 def alarm_result(walk, alarm_times):
     accounted = np.zeros(len(alarm_times), dtype=bool)
     leads = dict.fromkeys(walk.falls)
-    survived = warned = 0
+    survived = warned = recovery_only = 0
     for event in walk.disturbances:
         alarms = (alarm_times >= event.start) & (alarm_times < event.end)
         accounted |= alarms
         if event.fall is None:
             survived += 1
-            warned += int(alarms.any())
+            during_force = (alarms & (alarm_times <= event.release)).any()
+            warned += int(during_force)
+            recovery_only += int(alarms.any() and not during_force)
         elif alarms.any():
             leads[event.fall] = float(event.fall - alarm_times[alarms].min())
+    # A fall without a matching push can still be anticipated, including a late
+    # fall after a survived push. Credit only unclaimed alarms in this walking bout.
+    push_falls = {event.fall for event in walk.disturbances}
+    previous_fall = -np.inf
+    for fall in walk.falls:
+        if fall not in push_falls:
+            start = max(fall - UNATTRIBUTED_LOOKBACK_S, previous_fall)
+            picked_up = bisect_right(walk.pickups, fall)
+            if picked_up:
+                start = max(start, walk.pickups[picked_up - 1])
+            alarms = ~accounted & (alarm_times >= start) & (alarm_times < fall)
+            if alarms.any():
+                leads[fall] = float(fall - alarm_times[alarms].min())
+                accounted |= alarms
+        previous_fall = fall
+    detected = [lead for lead in leads.values() if lead is not None]
+    useful = sum(round(lead, 3) >= MIN_USEFUL_LEAD_S for lead in detected)
     quiet_times = alarm_times[~accounted]
     quiet_alarms = int(bool(len(quiet_times))) + int((np.diff(quiet_times) > 0.023).sum())
     return {
         "outside_push_alarm_episodes": quiet_alarms,
         "survived_pushes": survived,
         "survived_pushes_warned": warned,
+        "survived_pushes_recovery_only": recovery_only,
+        "falls_warned": len(detected),
+        "falls_missed": len(leads) - len(detected),
+        "falls_warned_with_useful_lead": useful,
+        "falls_warned_late_only": len(detected) - useful,
         "lead_s_by_fall": list(leads.values()),
     }
 
@@ -301,6 +330,7 @@ def train(manifest):
                 "condition": w.condition,
                 "quiet": w.quiet,
                 "fall_times": w.falls,
+                "push_attributed_falls": [event.fall for event in w.disturbances if event.fall is not None],
                 "outcome": w.outcome,
                 "censored_at_s": w.censored_at,
                 "network": alarm_result(w, alarms),
@@ -313,8 +343,19 @@ def train(manifest):
         comparison[method] = {
             "quiet_walks_with_alarm": sum(row["outside_push_alarm_episodes"] > 0 for row in quiet_results),
             "quiet_walk_alarm_episodes": sum(row["outside_push_alarm_episodes"] for row in quiet_results),
-            "survived_pushes": sum(row[method]["survived_pushes"] for row in results),
-            "survived_pushes_warned": sum(row[method]["survived_pushes_warned"] for row in results),
+            **{
+                key: sum(row[method][key] for row in results)
+                for key in (
+                    "outside_push_alarm_episodes",
+                    "survived_pushes",
+                    "survived_pushes_warned",
+                    "survived_pushes_recovery_only",
+                    "falls_warned",
+                    "falls_missed",
+                    "falls_warned_with_useful_lead",
+                    "falls_warned_late_only",
+                )
+            },
         }
     report = {
         "runs": {split: [w.run_id for w in walks] for split, walks in sets.items()},
@@ -322,6 +363,9 @@ def train(manifest):
         "fall_lead_evaluated": any(w.falls for w in sets["test"]),
         "quiet_calibration_ids": [w.run_id for w in quiet],
         "threshold": weights["threshold"],
+        "minimum_useful_lead_s": MIN_USEFUL_LEAD_S,
+        "max_push_to_fall_s": MAX_PUSH_TO_FALL_S,
+        "unattributed_fall_lookback_s": UNATTRIBUTED_LOOKBACK_S,
         "held_out": results,
         "comparison": comparison,
     }

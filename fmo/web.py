@@ -443,13 +443,21 @@ class App:
 WEB = Path(__file__).parent / "web"
 PAGE = WEB / "index.html"
 STATIC_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
-STATIC_TYPES = {".js": "text/javascript; charset=utf-8"}
+PAGE_ASSETS = {
+    "/replay3d.js", "/demo.css", "/assets/spot-walk.jpg", "/assets/barlow-semi-condensed.ttf", "/assets/OFL.txt",
+}
+STATIC_TYPES = {
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".jpg": "image/jpeg",
+    ".ttf": "font/ttf",
+}
 
 
 def static_path(path):
-    """A page asset for /replay3d.js or /vendor/<name>, or None. Only plain names of files that exist."""
-    if path == "/replay3d.js":
-        return WEB / "replay3d.js"
+    """Resolve a known page asset or a plain filename in the vendor directory."""
+    if path in PAGE_ASSETS:
+        return WEB / path[1:]
     if not path.startswith("/vendor/"):
         return None
     name = path[len("/vendor/"):]
@@ -490,7 +498,7 @@ def handler_for(app):
                     return self._send(200 if detail else 404, detail or {"error": "No such run"})
                 if path.startswith("/video/"):
                     return self._video(app.video_path(path.rsplit("/", 1)[1]))
-                if path == "/replay3d.js" or path.startswith("/vendor/"):
+                if path in PAGE_ASSETS or path.startswith("/vendor/"):
                     file = static_path(path)
                     if file is None:
                         return self._send(404, {"error": "Not found"})

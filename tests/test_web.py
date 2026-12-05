@@ -98,6 +98,10 @@ def test_vendor_files_served_and_traversal_refused(tmp_path):
         for path in ("/vendor/../index.html", "/vendor/../../web.py", "/vendor/..%2f..%2fweb.py", "/vendor/%2e%2e/index.html",
                      "/vendor/", "/vendor/nope.js", "/vendor/.hidden", "/vendor//etc/passwd", "/vendor/sub/three.module.js"):
             assert _get(port, path)[0] == 404, path
+        for path, mime in (("/demo.css", "text/css"), ("/assets/spot-walk.jpg", "image/jpeg"),
+                           ("/assets/barlow-semi-condensed.ttf", "font/ttf")):
+            status, kind, body = _get(port, path)
+            assert status == 200 and kind.startswith(mime) and body, path
         status, _, body = _get(port, "/")
         assert status == 200 and b'src="/replay3d.js"' in body and b"cdn" not in body.lower()
         status, _, body = _get(port, "/api/run/" + "e" * 32)

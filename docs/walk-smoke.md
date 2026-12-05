@@ -81,6 +81,29 @@ friction 1.0; Spot's body is 16.7 kg):
 The fall threshold lies between 300 N and 800 N. The 800 N fall reproduced
 exactly across separate runs (fell at 3.976 s each time).
 
+### Make the floor slippery
+
+`friction` sets the ground's friction. The scenario makes every physics
+material combine friction by minimum, so the contact can never grip more than
+the ground allows. (PhysX averages by default, which made Spot walk normally
+even at `friction=0.05`.) The `friction_materials` result lists each material
+and its static friction.
+
+```bash
+uv run antioch scenario run walk_smoke --no-stream --set friction=0.05,0.1,0.3 --set speed_mps=2.0 --set duration_s=6
+```
+
+Measured on Antioch (2 m/s for 6 s, no push):
+
+| Friction | Result | Forward distance | Lowest `up_z` | Fell at |
+|---|---|---|---|---|
+| 0.3 | pass | 11.0 m | 0.999 | – |
+| 0.1 | fall | -0.2 m | -1.0 (upside down) | 2.52 s |
+| 0.05 | fall | 0.2 m | -0.08 | 3.00 s |
+
+The slip threshold lies between 0.1 and 0.3. Runs from before this change
+ignore most of the friction setting.
+
 ## See it
 
 ### Live, in the Antioch Console
@@ -99,6 +122,25 @@ around, and `-` / `=` change the camera speed.
   the keys.
 - A session has one stream. Teammates running at the same time should use
   `--no-stream`.
+
+### In the Telemetry tab (3D)
+
+Open the run in the console (the `console` link from `scenario show`) and
+select **Telemetry**. The Rerun viewer shows three panes on the `sim_time`
+timeline; press play or drag the time bar:
+
+- **3D:** a yellow box on Spot's base pose, grey dots and lines for the leg
+  links, a blue line for the path walked, a red arrow while the push is on
+  (1 m per 500 N), and a red dot labelled `fell at …` where a fall happened.
+  The box is the size of Spot's body, not its mesh.
+- **Camera:** the follow-camera frames (25 fps), or the fixed camera's
+  keyframes with `video=false`.
+- **Metrics:** `base_height_m`, `up_z` and `push_n` over time.
+
+The scenario records only what it logs, so runs before this change have an
+empty Telemetry tab. The recording is about 9 MB for a 7 s run. Download it
+with `uv run antioch scenario download RUN_ID --artifact telemetry --output
+outputs/RUN_ID.rrd` and open it with `uv run rerun outputs/RUN_ID.rrd`.
 
 ### After the run
 
@@ -136,6 +178,7 @@ ever has ffmpeg, the scenario writes `walk_smoke.mp4` itself; the
 | `walk_smoke.jsonl` | One line every 0.1 s: `t_s`, `pos` (x, y, z in m), `yaw_rad`, `up_z`, `friction`, `cmd` (forward, sideways, turn) and `upright`. The last line is `{"summary": {"result", "fell_at_s", "t_s"}}`. |
 | `walk_smoke_frames.png` | One viewport frame per second, left to right. |
 | `walk_smoke_video_frames.zip` | Captioned video frames at 25 fps; see [As an MP4](#as-an-mp4). Absent with `video=false`. |
+| `telemetry` | The Rerun recording shown in the console's Telemetry tab; see [In the Telemetry tab](#in-the-telemetry-tab-3d). |
 | `output.log` | The simulator's console output. Read it first when a run errors. |
 
 Checks:
@@ -150,7 +193,9 @@ Checks:
 Results: `result` (`pass` or `fall`), `fell_at_s` (-1 when no fall),
 `distance_x_m`, `distance_y_m`, `min_base_height_m`, `min_up_z`,
 `sim_time_s`, `physics_device`, `physics_engine`, `video_frames`,
-`video_encoder` and `video_error` (empty when the video worked).
+`video_encoder`, `video_error` (empty when the video worked) and
+`telemetry_error` (empty when the Rerun logging worked; a logging failure is
+reported here and never fails the run).
 
 ## Example output
 

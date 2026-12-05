@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "case_002",
+  "robot": "spot",
+  "seed": 7,
+  "task": {
+    "duration_s": 5.0,
+    "min_distance_m": 1.0
+  },
+  "sabotage": {
+    "type": "push",
+    "params": {
+      "push_n": 1000,
+      "push_at_s": 3.0,
+      "push_duration_s": 0.2,
+      "push_dir_deg": 90
+    }
+  },
+  "failure": {
+    "kind": "fall",
+    "t_s": 3.3760001603513956
+  },
+  "origin_run": "1db0acf6a32c4c97b31c668ba389b5ce"
+}

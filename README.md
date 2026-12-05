@@ -38,6 +38,8 @@ Check that it works:
 
     uv run antioch scenario run falling_cube --no-stream
 
+Roy’s [Spot failure-data workflow](docs/failure-data.md) covers replay, training tables, dream variations and Alloy recording export.
+
 ## Who owns what
 
 Work in your own folders. Ask before editing someone else's.
@@ -66,6 +68,7 @@ Work in your own folders. Ask before editing someone else's.
 
 Add to this list as you use a tool. The submission rules require it.
 
+- OpenAI Codex helped build and test Roy's local failure-data pipeline.
 - Claude Code (Claude Fable 5.2): planning, documentation and code.
 - OpenAI models: inside the product, for diagnosis and rule merging.
 

@@ -1,0 +1,56 @@
+{
+  "scenario_run_id": "b23ac5b561ec473baed9670325df8711",
+  "revision_id": "rev-417b57e82d0657ad30805c662469916c571e1919dfe7374f044c1f5d44a0922d",
+  "scenario": "walk_smoke",
+  "params": {
+    "push_n": 800.0,
+    "friction": 1.0,
+    "push_at_s": 3.0,
+    "speed_mps": 1.0,
+    "turn_rate": 0.0,
+    "duration_s": 5.0,
+    "push_dir_deg": 90.0,
+    "push_duration_s": 0.2
+  },
+  "results": {
+    "checks": [
+      {
+        "detail": "",
+        "passed": true,
+        "criterion": "policy initialised and stepped"
+      },
+      {
+        "detail": "",
+        "passed": true,
+        "criterion": "push applied"
+      },
+      {
+        "detail": "",
+        "passed": false,
+        "criterion": "did not fall"
+      },
+      {
+        "detail": "",
+        "passed": true,
+        "criterion": "moved in the commanded direction"
+      }
+    ],
+    "push_n": 800.0,
+    "result": "fall",
+    "min_up_z": 0.11286685950786612,
+    "base_path": "/World/Spot/body",
+    "fell_at_s": 3.9760001888498664,
+    "sim_time_s": 5.996000284794718,
+    "base_mass_kg": 16.707651138305664,
+    "distance_x_m": 2.6550993366882203,
+    "distance_y_m": 3.8590057475162975,
+    "physics_device": "cpu",
+    "physics_engine": "physx",
+    "push_impulse_ns": 160.0,
+    "min_base_height_m": 0.19289876520633698,
+    "push_steps_applied": 100,
+    "push_peak_speed_mps": 5.102484226226807
+  },
+  "started_at": 1796435204924682,
+  "outcome": "failed"
+}

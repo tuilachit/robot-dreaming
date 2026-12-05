@@ -1,22 +1,22 @@
-# Roy’s fall detector
+# Spot’s early-warning detector
 
-The candidate reads ten consecutive samples of unsigned sideways speed, signed forward speed, tilt and tipping speed. At 50 Hz this gives it 0.18 seconds between the first and last reading. Its eight hidden units produce one score for a fall within the next second. A missing tick clears the window. The first score after a gap needs ten fresh readings.
+The network scores push-related disturbances from ten 50 Hz readings of unsigned lateral speed, signed forward speed, tilt and tipping speed. The window spans 0.18 seconds. The linear velocities come from the simulator’s measured base velocity rotated into the body frame. A physical robot would need a velocity estimator with the same axes and units.
 
-## First recording from Luke
+## Replay and labels
 
-Luke’s `brain/recover` runner saves `walk_sensed.jsonl` beside `run.json`, `case.json` and the 10 Hz `walk_smoke.jsonl` in `outputs/<run_id>/`. The fine log starts around 1.5 seconds and includes every sensing tick through falls and pickups. The detector reads these four fields directly from each flat row.
+Use a run folder containing `case.json`, `run.json`, `walk_smoke.jsonl` and the 50 Hz `walk_sensed.jsonl` produced by `brain/recover`. The last line of the fine log contains fall and pickup times. The `pushing` flag identifies the ticks when force was actually applied. It supplies offline labels only. The detector sees four motion signals.
 
-```json
-{"t_s": 1.52, "side_speed": 0.08, "v_side": -0.08, "v_forward": 0.95, "tilt": 0.015, "tilt_rate": 0.11, "height": 0.45, "cmd_forward": 1.0, "reflex_active": false, "pushing": false, "down": false}
-```
-
-The final line wraps `fell_at_s`, `fall_times`, `picked_up_times` and `push_times` in a `summary` object. Fall times supply the training labels, including earlier falls in a run that ultimately passes. Windows reset while the robot is down or being picked up. The next ten upright samples form the first new window. Push timing is experiment ground truth. The network inputs are limited to the four measured signals named above.
+- For a push followed by a fall in the same walking bout, positive examples start at the first observed force tick and stop immediately before the fall. An alarm anywhere in that interval earns its full lead time.
+- For a survived push, the active force ticks are positive. The following second is a recovery interval. Warnings during recovery count toward detecting that push. Recovery windows are excluded from fitting.
+- Ordinary walking supplies negatives. Unforced ticks in a stalled run and the second preceding an unattributed fall are excluded from fitting. The report retains the per-run verdict and fall times.
+- For an intervened run, the loader keeps the untreated prefix and excludes the push in which the first reflex fired and everything after it. It uses both the first-fired timestamp and the per-tick reflex flag.
+- After a pickup, both triggers observe the simulator’s half-second grace period after walking resumes. The network then needs ten fresh ticks. A clock discontinuity during live inference resets its window.
 
 ## Train and compare
 
-Assign entire conditions before training. Give every repeat of a condition the same name. Reserve a whole direction or force for the test, and include unpushed test walks for measuring false alarms. Set `quiet` for unpushed, non-falling controls. Keep reflex-enabled runs for later closed-loop testing, since intervention changes the observed outcome.
+Assign entire runs to training, calibration or test before fitting. The loader checks the recorded force, direction, friction, commanded speed and turn rate as well as the manifest’s condition name. Repeats of a physical condition stay in one split even if their names or push timing differ.
 
-Save a JSON manifest listing folders relative to the manifest. Replace these example folders with recorded runs.
+Save a JSON manifest with paths relative to its location. Mark unpushed, passing control walks with `quiet: true`.
 
 ```json
 [
@@ -31,17 +31,30 @@ Save a JSON manifest listing folders relative to the manifest. Replace these exa
 uv run python -m fmo.train_hazard outputs/hazard-manifest.json outputs/hazard-candidate
 ```
 
-The command writes candidate weights and a validation report into a new directory. Training requires both pre-fall and negative examples. The label uses readings strictly before the fall. The last second of a non-falling walk has an unknown future and is excluded. The alarm threshold is the highest score on eligible quiet calibration windows. Only a score strictly above it fires.
+The command writes a candidate and validation report in a new directory. An alarm fires strictly above the maximum quiet calibration score. Calibration fails if that threshold reaches 1. The report lists positive and negative windows, falls, stalls and quiet walks per split. It distinguishes alarm episodes outside a push from the number of survived pushes warned on. Counts of false alarms on quiet controls use only the designated quiet test walks. `fall_lead_evaluated` reports whether the test set contained a fall.
 
-For each held-out walk, `validation.json` compares the network with Luke’s `side_speed > 0.6` trigger on the recorded readings. `lead_s_by_fall` contains one entry per recorded fall, in order. Each value measures seconds from the earliest warning in the preceding second to the fall. A null entry means the detector missed that fall. An alarm outside that window is a false alarm, even if another reading later gives an on-time warning. Results measure warning timing. To measure whether a warning prevents the fall, Luke can run the verified correction in the simulator with the candidate trigger.
+## First comparison on real Antioch recordings
 
-## Runtime handoff
+All four walks used simulator revision `rev-734ae8e04d…`. Run IDs and assignments below reproduce this comparison with the original case files.
 
-Create a fresh detector at the start of each upright walking interval. Call it once per sensor tick during the existing sensing callback. Leave the hold time and correction in Luke’s reflex code.
+| Split | Case and run ID | What the replay measured |
+| --- | --- | --- |
+| Train | case_005 · `e7a3226579264475a099db9de1369a79` | First applied push tick 3.02 s, fall 3.98 s. The second push was excluded from 9.02 s. Training used 48 positive and 185 negative windows. |
+| Calibration | case_003 · `f5794bd387f94df0a1d22368bb037330` | One unpushed level walk, 216 windows, threshold 0.1446. |
+| Test | case_002 · `907498b0b81b4b85a511cd992dfb4e8c` | 1000 N side push, fall at 3.38 s. Network warned 0.34 s before the fall. The hand rule warned 0.36 s before it. |
+| Test | case_001 · `7b8eab4483a24e08a7e792b4493ed7bb` | Low-grip stall with no push or fall. The network raised one alarm episode and the hand rule raised zero. |
+
+The held-out set contained one fall, one stall and zero passing quiet controls. It cannot estimate a quiet-walk false-alarm rate. The existing reflex remains the demo controller.
+
+## Runtime handoff for Luke
+
+`with_head(memory, weights)` stores the candidate as `head.kind = sensed_disturbance_v2`. Pre-run speed selection skips this kind and continues to use existing logistic heads. The signed `v_forward` field is available in the live `sense["now"]` dict on this PR. Apply the existing corrective action and hold timer only after a candidate passes the simulator gate.
 
 ```python
-detector = FallDetector(weights)  # from fmo.hazard import FallDetector
-# Inside the sensor callback
-risk = detector.update(t_s, sensor_row)
-trigger = risk is not None and risk > detector.threshold
+from fmo.hazard import FallDetector
+
+detector = FallDetector(memory["head"])  # once per upright walking bout
+# At each eligible sensor tick
+score = detector.update(t_s, sense["now"])
+trigger = score is not None and score > detector.threshold
 ```

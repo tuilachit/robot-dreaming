@@ -8,21 +8,56 @@ from pathlib import Path
 
 import numpy as np
 
-from fmo.hazard import HIDDEN, HORIZON_S, SPEC, FallDetector, SensorWindow, probability
+from fmo.hazard import HIDDEN, SPEC, FallDetector, SensorWindow, probability
 from fmo.process import recording, verdict
+
+# Survived pushes have no fall timestamp. Treat the first second after release as recovery.
+RECOVERY_S = 1.0
+SENSE_GRACE_S = 0.5
+
+
+@dataclass
+class Disturbance:
+    start: float
+    release: float
+    end: float
+    fall: float | None
 
 
 @dataclass
 class Walk:
     run_id: str
     condition: str
+    physical_condition: tuple
+    outcome: str
     quiet: bool
     times: np.ndarray
     windows: np.ndarray
-    labels: np.ndarray
+    labels: np.ndarray  # 1 disturbance, 0 ordinary walking, -1 ambiguous recovery
     falls: list[float]
-    # Keep the hand rule on its native ticks, including network warm-up.
+    disturbances: list[Disturbance]
     baseline_times: np.ndarray
+    censored_at: float | None
+
+
+def push_intervals(rows, falls, pickups, end):
+    """An applied force starts an episode on its first observed active tick."""
+    pulses = []
+    active = False
+    for row in rows:
+        if row["pushing"]:
+            if not active:
+                pulses.append([row["t_s"], row["t_s"]])
+            pulses[-1][1] = row["t_s"]
+        active = row["pushing"]
+    intervals = []
+    for i, (start, release) in enumerate(pulses):
+        boundary = pulses[i + 1][0] if i + 1 < len(pulses) else end + 0.001
+        boundary = min(boundary, next((t for t in pickups if t > start), boundary))
+        fall = next((t for t in falls if start <= t < boundary), None)
+        stop = fall if fall is not None else min(release + RECOVERY_S, boundary)
+        intervals.append(Disturbance(start, release, stop, fall))
+    return intervals
 
 
 def load_walk(root, entry):
@@ -32,74 +67,119 @@ def load_walk(root, entry):
     if run_id.startswith("fake_") or run.get("backend") == "fake":
         raise ValueError(f"{run_id}: expected a real simulator recording")
     _, summary = recording(folder)
-    case = json.loads((folder / "case.json").read_text())
-    verdict(run, summary, case)
-    stats = run["results"]
-    if (
-        run["params"].get("reflex")
-        or run["params"].get("learn")
-        or stats.get("reflex_rules")
-        or stats.get("reflex_fired")
-    ):
-        raise ValueError(f"{run_id}: use reflex-off runs for fall labels")
-    if not isinstance(entry["quiet"], bool) or not entry["condition"]:
-        raise ValueError(f"{run_id}: supply a condition and boolean quiet flag")
-    path = folder / "walk_sensed.jsonl"
-    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    outcome = verdict(run, summary, json.loads((folder / "case.json").read_text()))
+    params = run["params"]
+    rows = [
+        json.loads(line) for line in (folder / "walk_sensed.jsonl").read_text().splitlines() if line.strip()
+    ]
     if len(rows) < 2 or "summary" not in rows[-1]:
         raise ValueError(f"{run_id}: missing 50 Hz rows or final summary")
     events = rows.pop()["summary"]
-    falls = events["fall_times"]
-    pickups = events["picked_up_times"]
-    end = summary["t_s"]
-    for times_s in (falls, pickups):
-        if sorted(set(times_s)) != times_s or not all(0 <= t <= end + 0.001 for t in times_s):
+    falls, pickups, end = events["fall_times"], events["picked_up_times"], summary["t_s"]
+    for stamps in (falls, pickups):
+        if sorted(set(stamps)) != stamps or not all(0 <= t <= end + 0.001 for t in stamps):
             raise ValueError(f"{run_id}: invalid fall or pickup timeline")
     if events["fell_at_s"] != next(iter(falls), None) or falls != summary["fall_times"]:
         raise ValueError(f"{run_id}: inconsistent fall times")
-    if entry["quiet"] and (falls or events["push_times"] or run["params"].get("push_n", 0) != 0):
-        raise ValueError(f"{run_id}: quiet calibration requires an unpushed, non-falling walk")
+    stamps = np.array([r["t_s"] for r in rows])
+    if (
+        not np.isfinite(stamps).all()
+        or stamps[0] < 0
+        or stamps[-1] > end + 0.001
+        or (np.diff(stamps) <= 0).any()
+    ):
+        raise ValueError(f"{run_id}: invalid sensor timestamps")
+    if end - stamps[-1] > 0.12:
+        raise ValueError(f"{run_id}: sensor stream stops before the recorded outcome")
+    if not isinstance(entry["quiet"], bool) or not entry["condition"]:
+        raise ValueError(f"{run_id}: supply a condition and boolean quiet flag")
+    if entry["quiet"] and (outcome != "pass" or falls or events["push_times"] or params.get("push_n", 0)):
+        raise ValueError(f"{run_id}: quiet controls require an unpushed passing walk")
+
+    # A configured rule may never fire. The callback records reflex_active *before*
+    # applying that tick's change, so also use the simulator's first-fired timestamp.
+    stats = run["results"]
+    cutoffs = [r["t_s"] for r in rows if r["reflex_active"]]
+    fired = stats.get("reflex_first_fired_s")
+    if fired is not None and fired >= 0:
+        cutoffs.append(round(fired, 3))
+    if stats.get("reflex_fired") and not cutoffs:
+        raise ValueError(f"{run_id}: missing first reflex time")
+    if (params.get("reflex") or params.get("learn")) and "reflex_fired" not in stats:
+        raise ValueError(f"{run_id}: missing reflex telemetry")
+    cutoff = min(cutoffs, default=None)
+    intervals = push_intervals(rows, falls, pickups, end)
+    if cutoff is not None:
+        # Discard the entire intervened push. Its counterfactual outcome is unknown.
+        for event in intervals:
+            if event.start <= cutoff < event.end or event.fall == cutoff:
+                cutoff = event.start
+                break
+        intervals = [event for event in intervals if event.end <= cutoff and event.start < cutoff]
+        falls = [fall for fall in falls if fall < cutoff]
+
+    matched = {event.fall for event in intervals}
+    unattributed = [fall for fall in falls if fall not in matched]
     history = SensorWindow()
     times, windows, labels, baseline = [], [], [], []
-    previous = -1
+    resumes = [item["t_s"] for item in summary.get("events", []) if item["event"] == "walking_again"]
+    last_down = False
+    blind_until = 0.0
     for row in rows:
         t = row["t_s"]
-        if row["reflex_active"]:
-            raise ValueError(f"{run_id}: recording contains an active reflex")
-        if not previous < t <= end + 0.001 or t < 0:
-            raise ValueError(f"{run_id}: invalid sensor timestamp")
-        if bisect_right(pickups, previous) != bisect_right(pickups, t):
-            history = SensorWindow()
-        previous = t
-        index = bisect_right(falls, t)
-        last_pickup = bisect_right(pickups, t)
-        still_down = index and (not last_pickup or pickups[last_pickup - 1] <= falls[index - 1])
+        if cutoff is not None and t >= cutoff:
+            break
+        idx, lifted = bisect_right(falls, t), bisect_right(pickups, t)
+        still_down = idx and (not lifted or pickups[lifted - 1] <= falls[idx - 1])
         if row["down"] or still_down:
+            last_down = True
             history = SensorWindow()
+            continue
+        if last_down:
+            resume = next((r for r in reversed(resumes) if lifted and pickups[lifted - 1] <= r <= t), t)
+            blind_until = resume + SENSE_GRACE_S
+            last_down = False
+        if t < blind_until:
             continue
         x = history.update(t, row)
-        next_fall = falls[index] if index < len(falls) else None
-        if next_fall is None and end - t < HORIZON_S:
-            continue
         if row["side_speed"] > 0.6:
             baseline.append(t)
-        if x is not None:
-            times.append(t)
-            windows.append(x)
-            labels.append(next_fall is not None and next_fall - t <= HORIZON_S + 1e-9)
+        if x is None:
+            continue
+        event = next((e for e in intervals if e.start <= t < e.end), None)
+        # A stalled walk is useful for evaluation, but its unforced ticks are not clean negatives.
+        label = -1 if outcome == "timeout" else 0
+        if event:
+            label = 1 if event.fall is not None or row["pushing"] else -1
+        elif any(0 < fall - t <= RECOVERY_S for fall in unattributed):
+            # The cause and onset of an unpushed fall are unknown.
+            label = -1
+        times.append(t)
+        windows.append(x)
+        labels.append(label)
     if not windows:
-        raise ValueError(f"{run_id}: no usable 50 Hz sensor windows")
-    if end - previous > 0.12:
-        raise ValueError(f"{run_id}: sensor stream stops before the recorded outcome")
+        raise ValueError(f"{run_id}: no usable pre-intervention 50 Hz sensor windows")
+    force = params.get("push_n", 0)
+    physical = (
+        force,
+        params.get("push_dir_deg", 90) % 360 if force else None,
+        params.get("friction", 1),
+        params.get("speed_mps", 1),
+        params.get("turn_rate", 0),
+    )
     return Walk(
         run_id,
         entry["condition"],
+        physical,
+        outcome,
         entry["quiet"],
         np.array(times),
         np.array(windows),
         np.array(labels),
         falls,
+        intervals,
         np.array(baseline),
+        cutoff,
     )
 
 
@@ -111,7 +191,9 @@ def load_splits(manifest):
         if split not in sets:
             raise ValueError(f"Unknown split {split}")
         walk = load_walk(manifest.parent, entry)
-        if walk.run_id in ids or conditions.setdefault(walk.condition, split) != split:
+        if walk.run_id in ids or any(
+            conditions.setdefault(key, split) != split for key in (walk.condition, walk.physical_condition)
+        ):
             raise ValueError("A run ID is repeated or a condition appears in multiple splits")
         ids.add(walk.run_id)
         sets[split].append(walk)
@@ -121,11 +203,11 @@ def load_splits(manifest):
 
 
 def fit(walks):
-    x = np.concatenate([w.windows for w in walks])
-    y = np.concatenate([w.labels for w in walks]).astype(float)
+    x = np.concatenate([w.windows[w.labels >= 0] for w in walks])
+    y = np.concatenate([w.labels[w.labels >= 0] for w in walks]).astype(float)
+    if len(np.unique(y)) < 2:
+        raise ValueError("Training needs both disturbance and ordinary windows")
     pos = y.mean()
-    if not 0 < pos < 1:
-        raise ValueError("Training needs both pre-fall and non-fall windows")
     mean = x.mean(axis=0)
     scale = np.maximum(x.std(axis=0), 1e-4)
     x = (x - mean) / scale
@@ -167,16 +249,37 @@ def scores(walk, detector):
 
 
 def alarm_result(walk, alarm_times):
-    leads = []
-    credited = np.zeros(len(alarm_times), dtype=bool)
-    previous = -1
-    for fall in walk.falls:
-        lead = fall - alarm_times
-        valid = (alarm_times > previous) & (lead > 0) & (lead <= HORIZON_S + 1e-9)
-        leads.append(float(lead[valid].max()) if valid.any() else None)
-        credited |= valid
-        previous = fall
-    return {"false_alarm": bool((~credited).any()), "lead_s_by_fall": leads}
+    accounted = np.zeros(len(alarm_times), dtype=bool)
+    leads = dict.fromkeys(walk.falls)
+    survived = warned = 0
+    for event in walk.disturbances:
+        alarms = (alarm_times >= event.start) & (alarm_times < event.end)
+        accounted |= alarms
+        if event.fall is None:
+            survived += 1
+            warned += int(alarms.any())
+        elif alarms.any():
+            leads[event.fall] = float(event.fall - alarm_times[alarms].min())
+    quiet_times = alarm_times[~accounted]
+    quiet_alarms = int(bool(len(quiet_times))) + int((np.diff(quiet_times) > 0.023).sum())
+    return {
+        "outside_push_alarm_episodes": quiet_alarms,
+        "survived_pushes": survived,
+        "survived_pushes_warned": warned,
+        "lead_s_by_fall": list(leads.values()),
+    }
+
+
+def counts(walks):
+    return {
+        "walks": len(walks),
+        "falls": sum(len(w.falls) for w in walks),
+        "positive_windows": sum(int((w.labels == 1).sum()) for w in walks),
+        "negative_windows": sum(int((w.labels == 0).sum()) for w in walks),
+        "excluded_windows": sum(int((w.labels < 0).sum()) for w in walks),
+        "quiet_walks": sum(w.quiet for w in walks),
+        "stalled_walks": sum(w.outcome == "timeout" for w in walks),
+    }
 
 
 def train(manifest):
@@ -187,6 +290,8 @@ def train(manifest):
     if not quiet:
         raise ValueError("Need at least one quiet calibration walk")
     weights["threshold"] = max(float(scores(w, detector).max()) for w in quiet)
+    if weights["threshold"] >= 1:
+        raise ValueError("Quiet calibration saturated the alarm threshold")
     results = []
     for w in sets["test"]:
         alarms = w.times[scores(w, detector) > weights["threshold"]]
@@ -196,15 +301,29 @@ def train(manifest):
                 "condition": w.condition,
                 "quiet": w.quiet,
                 "fall_times": w.falls,
+                "outcome": w.outcome,
+                "censored_at_s": w.censored_at,
                 "network": alarm_result(w, alarms),
                 "hand_rule": alarm_result(w, w.baseline_times),
             }
         )
+    comparison = {}
+    for method in ("network", "hand_rule"):
+        quiet_results = [row[method] for row in results if row["quiet"]]
+        comparison[method] = {
+            "quiet_walks_with_alarm": sum(row["outside_push_alarm_episodes"] > 0 for row in quiet_results),
+            "quiet_walk_alarm_episodes": sum(row["outside_push_alarm_episodes"] for row in quiet_results),
+            "survived_pushes": sum(row[method]["survived_pushes"] for row in results),
+            "survived_pushes_warned": sum(row[method]["survived_pushes_warned"] for row in results),
+        }
     report = {
         "runs": {split: [w.run_id for w in walks] for split, walks in sets.items()},
+        "counts": {split: counts(walks) for split, walks in sets.items()},
+        "fall_lead_evaluated": any(w.falls for w in sets["test"]),
         "quiet_calibration_ids": [w.run_id for w in quiet],
         "threshold": weights["threshold"],
         "held_out": results,
+        "comparison": comparison,
     }
     return weights, report
 

@@ -8,13 +8,13 @@ SIGNALS = ("side_speed", "v_forward", "tilt", "tilt_rate")
 RATE_HZ = 50
 WINDOW = 10
 HIDDEN = 8
-HORIZON_S = 1.0
+HEAD_KIND = "sensed_disturbance_v2"
 SPEC = {
-    "kind": "sensed_fall_v1",
+    "kind": HEAD_KIND,
     "signals": list(SIGNALS),
     "rate_hz": RATE_HZ,
     "window": WINDOW,
-    "horizon_s": HORIZON_S,
+    "target": "push_disturbance",
 }
 
 
@@ -31,8 +31,6 @@ class SensorWindow:
             raise ValueError("Invalid sensor reading or timestamp")
         if self.last_t is not None:
             dt = t_s - self.last_t
-            if dt <= 0:
-                raise ValueError("Sensor timestamps must increase")
             if abs(dt - 1 / RATE_HZ) > 0.003:
                 self.values.clear()
         self.last_t = t_s
@@ -70,7 +68,7 @@ class FallDetector:
                 raise ValueError(f"Invalid detector parameter {key}")
             self.params.append(value)
         self.threshold = float(weights["threshold"])
-        if not 0 <= self.threshold <= 1:
+        if not 0 <= self.threshold < 1:
             raise ValueError("Invalid alarm threshold")
         self.history = SensorWindow()
 

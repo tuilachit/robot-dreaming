@@ -159,10 +159,11 @@ def settings_for_case(memory, case):
     """
     signals = case_signals(case)
     settings = effective_settings(memory, signals)
-    if memory.get("head"):
+    head = memory.get("head")
+    if head and head.get("kind") not in ("sensed_fall_v1", "sensed_disturbance_v2"):
         from fmo.head import safe_speed  # The learned layer can only lower the speed.
 
-        settings["max_speed"] = safe_speed(memory["head"], signals, cap=settings["max_speed"])
+        settings["max_speed"] = safe_speed(head, signals, cap=settings["max_speed"])
     return settings
 
 

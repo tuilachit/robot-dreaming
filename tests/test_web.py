@@ -44,6 +44,24 @@ def test_replay_index_finds_hero_runs(tmp_path):
     assert len(index.all()) == 2
 
 
+def test_example_uses_two_matching_recordings(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    (memory / "active.json").write_text(json.dumps(V2))
+    app = App(tmp_path)
+    for run_id, reflex in (("b" * 32, ""), ("c" * 32, "side_speed>0.6:adapt_gain=1.2")):
+        _run(tmp_path, run_id, reflex, "pass")
+        path = tmp_path / "outputs" / run_id / "run.json"
+        item = json.loads(path.read_text())
+        item["params"]["push_dir_deg"] = 45
+        path.write_text(json.dumps(item))
+        app.index.add(run_id)
+        assert app.state()["example_dir"] == (45 if reflex else None)
+    for choice in ("empty", "published"):
+        response = app.submit(dict(HERO, push_dir_deg=45, memory=choice))
+        assert response["replay"]["fake"] is False
+
+
 def test_case_from_post_body_is_valid():
     for body in (HERO, {"push_n": 0, "friction": 0.3}, {"push_n": 0, "friction": 1.0}, dict(HERO, push_dir_deg=-135)):
         case = build_case(body)

@@ -343,12 +343,21 @@ class App:
                 cells.append({"side": tag, "push_n": float(p["push_n"]), "dir": float(p.get("push_dir_deg", 0)),
                               "at": round(float(p.get("push_at_s", 3.0)), 2), "result": run["result"],
                               "run_id": run["run_id"], "started_at": run["started_at"]})
+        # Prefer the original left push when both recordings exist, then try the
+        # forward-left demo under identical force, timing and floor conditions.
+        example_dir = None
+        for direction in (90, 45):
+            case = build_case({"push_n": 800, "push_at_s": 3, "push_dir_deg": direction})
+            if all(self.index.find(scenario_params(case, mem)) for mem in (EMPTY_MEMORY, active)):
+                example_dir = direction
+                break
         return {
             "fake": self.fake,
             "version": active.get("version", 0),
             "memory": memory_words(active),
             "history": history(self.root, active.get("version", 0)),
             "dream": cells,
+            "example_dir": example_dir,
             "runs": len(runs),
             "fall_line_m": FALL_LINE_M,
         }

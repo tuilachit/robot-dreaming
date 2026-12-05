@@ -119,6 +119,7 @@ input[type="range"] { display: block; width: 100%; margin: 1px 0 0; height: 22px
 .go { border-top: 1px solid var(--line); margin-top: 17px; padding-top: 16px; }
 .go button { padding: 9px 5px; font-size: 16px; font-weight: 650; }
 button:disabled { opacity: .42; cursor: not-allowed; }
+#saved-example { margin-top: 10px; font-size: 13px; }
 #msg:not(:empty) { color: var(--timeout); font-size: 13px; margin-top: 10px; }
 
 .res { --lane: #ca941b; }

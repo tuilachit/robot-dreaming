@@ -38,6 +38,7 @@
         <div class="seg" role="group" aria-labelledby="memory-label"><button id="memE">Empty (v0)</button><button id="memP" class="on">Published</button></div>
         <label class="record"><input type="checkbox" id="video"> Record video on live runs</label>
         <div id="msg" role="status"></div>
+        <button id="saved-example" type="button" hidden>Replay saved comparison</button>
         <div class="go"><button id="run">Run selected</button><button id="both">Compare both</button></div>
       </div>
     </div>
@@ -104,6 +105,10 @@ function resultHeading(mem) {
 }
 
 function body(mem,live){return{push_n:+$('force').value,push_dir_deg:S.dir,push_at_s:+$('at').value,friction:+$('fric').value,memory:mem,video:$('video').checked,live:!!live}}
+function isSavedExample() {
+  return S.dir === S.exampleDir && +$('force').value === 800 &&
+    +$('at').value === 3 && +$('fric').value === 1;
+}
 function sync(){
   const f=+$('force').value,fr=+$('fric').value;
   $('forceV').textContent=f?f+' N':'no push';
@@ -120,9 +125,13 @@ function sync(){
   $('memP').setAttribute('aria-pressed',S.mem==='published');
   const bad=f>0&&fr<1;
   $('msg').textContent=bad?'One hazard per run: choose a push OR a slippery floor. Set force to 0 or floor to normal.':'';
-  $('run').disabled=$('both').disabled=bad;
+  $('run').disabled=$('both').disabled=bad || !S.loaded;
+  $('saved-example').hidden = S.exampleDir == null || isSavedExample();
+  if (!$('saved-example').hidden) $('saved-example').textContent = 'Replay saved pair · 800 N ' + DNAME[S.exampleDir];
 }
 function initControls(){
+  $('controls').addEventListener('input',()=>{S.edited=true});
+  $('dirs').addEventListener('click',()=>{S.edited=true});
   $('dirs').innerHTML=DIRS.map(d=>d?`<button data-d="${d[0]}"><span aria-hidden="true" class="arrow" style="--angle:${-d[0]}deg"></span>${d[1]}</button>`:'<div class="mid">Spot walks up</div>').join('');
   $('dirs').onclick=e=>{if(e.target.dataset.d!==undefined){S.dir=+e.target.dataset.d;sync()}};
   ['force','at','fric'].forEach(i=>$(i).oninput=sync);
@@ -130,6 +139,12 @@ function initControls(){
   $('run').onclick=()=>{
     start(S.mem);
     revealResult(panels[S.mem].el);
+  };
+  $('saved-example').onclick=()=>{
+    $('force').value=800; $('at').value=3; $('fric').value=1;
+    S.dir=S.exampleDir;
+    sync();
+    $('both').click();
   };
   $('both').onclick=()=>{
     start('empty');
@@ -144,7 +159,15 @@ function revealResult(el) {
 }
 function idle(mem){panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="idle"><span class="trace-icon" aria-hidden="true"></span><p>Awaiting a run</p></div>`}
 function waiting(mem,text,sub){panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="verdict wait"><span class="spin"></span>${esc(text)}</div><div class="what">${esc(sub)}</div>`}
-function fail(mem,text){panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="verdict timeout">ERROR</div><div class="what">${esc(text)}</div>`}
+function fail(mem,text){
+  if (/^Unauthenticated:|no antioch\.yaml found/i.test(text)) {
+    panels[mem].el.innerHTML = resultHeading(mem) +
+      '<div class="verdict wait">Live run unavailable</div>' +
+      '<div class="what">The simulator needs an authenticated Antioch project.</div>' +
+      `<details><summary>Technical details</summary>${esc(text)}</details>`;
+    return;
+  }
+  panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="verdict timeout">ERROR</div><div class="what">${esc(text)}</div>`}
 
 async function start(mem,live,custom){
   const p=panels[mem];clearInterval(p.timer);tell3d(mem,null);
@@ -300,7 +323,12 @@ async function loadState(){
   $('sub').textContent=`Published memory v${st.version} · ${st.runs} past runs ready for instant replay`;
   $('fakeflag').textContent=st.fake?'FAKE SIMULATOR MODE':'';
   $('memP').textContent=`Published (v${st.version})`;$('mapAT').textContent=`After: published memory (v${st.version})`;
-  if(first){idle('empty');idle('published')}
+  S.exampleDir=st.example_dir;
+  if(first){
+    if(S.exampleDir != null && !S.edited) S.dir=S.exampleDir;
+    idle('empty');idle('published');
+  }
+  sync();
   renderMemory(st.memory);
   renderScoreboard(st.history.scoreboard);
   const ats=[...new Set(st.dream.map(c=>c.at))].sort((a,b)=>a-b),sel=$('atSel'),cur=sel.value?+sel.value:(ats.includes(3)?3:ats[0]);

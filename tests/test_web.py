@@ -1,9 +1,12 @@
+import http.client
 import json
+import threading
+from http.server import ThreadingHTTPServer
 
 import pytest
 
 from fmo.cases import scenario_params
-from fmo.web import EMPTY_MEMORY, Index, build_case, params_key
+from fmo.web import EMPTY_MEMORY, App, Index, build_case, handler_for, params_key, series, static_path
 
 V2 = {
     "version": 2,
@@ -54,3 +57,52 @@ def test_case_from_post_body_is_valid():
 def test_both_hazards_refused():
     with pytest.raises(ValueError, match="One hazard"):
         build_case(dict(HERO, friction=0.3))
+
+
+def test_series_carries_pose_for_3d_replay(tmp_path):
+    rows = [
+        {"t_s": 0.0, "pos": [0.0, 0.0, 0.5], "yaw_rad": 0.1, "up_z": 0.99, "push_n": 0.0, "reflex": []},
+        {"t_s": 0.1, "pos": [0.1, 0.2, 0.4], "yaw_rad": 0.2, "up_z": 0.7, "push_n": 800.0, "reflex": [0]},
+        {"t_s": 0.2, "pos": [0.2, 0.3, 0.3]},  # Older logs without heading or tilt still load.
+        {"summary": {}},
+    ]
+    (tmp_path / "walk_smoke.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    out = series(tmp_path)
+    assert out["x"] == [0.0, 0.1, 0.2] and out["y"] == [0.0, 0.2, 0.3]
+    assert out["yaw"] == [0.1, 0.2, 0.0] and out["up_z"] == [0.99, 0.7, 1.0]
+    assert out["push_n"] == [0.0, 800.0, 0.0] and out["reflex"] == [0, 1, 0]
+    assert all(len(v) == 3 for v in out.values())
+
+
+def _get(port, path):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("GET", path)  # http.client sends the path as given, so ../ reaches the server.
+    response = conn.getresponse()
+    body = response.read()
+    conn.close()
+    return response.status, response.getheader("Content-Type"), body
+
+
+def test_vendor_files_served_and_traversal_refused(tmp_path):
+    _run(tmp_path, "e" * 32, "", "fall")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(App(tmp_path, fake=True)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        for path in ("/vendor/three.module.js", "/vendor/three.core.js", "/vendor/OrbitControls.js", "/replay3d.js"):
+            status, kind, body = _get(port, path)
+            assert status == 200 and kind.startswith("text/javascript") and len(body) > 1000, path
+        assert b"from 'three'" not in _get(port, "/vendor/OrbitControls.js")[2]  # Must import the local copy.
+        status, kind, body = _get(port, "/vendor/LICENSE")
+        assert status == 200 and kind.startswith("text/plain") and b"MIT" in body
+        for path in ("/vendor/../index.html", "/vendor/../../web.py", "/vendor/..%2f..%2fweb.py", "/vendor/%2e%2e/index.html",
+                     "/vendor/", "/vendor/nope.js", "/vendor/.hidden", "/vendor//etc/passwd", "/vendor/sub/three.module.js"):
+            assert _get(port, path)[0] == 404, path
+        status, _, body = _get(port, "/")
+        assert status == 200 and b'src="/replay3d.js"' in body and b"cdn" not in body.lower()
+        status, _, body = _get(port, "/api/run/" + "e" * 32)
+        assert status == 200 and json.loads(body)["series"]["x"] == [0]
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert static_path("/vendor/../web.py") is None and static_path("/elsewhere.js") is None

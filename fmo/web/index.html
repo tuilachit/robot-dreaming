@@ -2,125 +2,94 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="demo.css">
 <title>Spot memory demo</title>
-<style>
-:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--text:#e6edf3;--dim:#9aa4af;--pass:#3fb950;--fall:#f85149;--timeout:#e3b341;--accent:#58a6ff}
-*{box-sizing:border-box}
-body{margin:0;min-width:1280px;background:var(--bg);color:var(--text);font:18px/1.35 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
-header{display:flex;align-items:baseline;gap:20px;padding:10px 20px;border-bottom:1px solid var(--line)}
-header h1{font-size:26px;margin:0}
-header span{color:var(--dim)}
-#fakeflag{color:var(--fall);font-weight:800;font-size:22px}
-.top{display:grid;grid-template-columns:370px 1fr 1fr;gap:12px;padding:12px 20px;height:840px}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
-h2{font-size:20px;margin:0 0 8px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.05em}
-label{display:block;margin-top:12px;font-size:17px;color:var(--dim)}
-label b{color:var(--text);font-size:22px}
-input[type=range]{width:100%;accent-color:var(--accent)}
-.dirs{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:5px}
-button{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:7px 8px;cursor:pointer}
-button:hover{border-color:var(--accent)}
-button.on{background:var(--accent);color:#04121f;border-color:var(--accent);font-weight:700}
-.dirs .mid{display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:14px}
-.seg{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:5px}
-.go{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px}
-.go button{font-size:22px;font-weight:800;padding:12px}
-#run{background:#238636;border-color:#2ea043}
-#both{background:#1f6feb;border-color:#388bfd}
-#msg{margin-top:10px;min-height:24px;color:var(--timeout);font-size:16px}
-.res{display:flex;flex-direction:column}
-.res .head{display:flex;justify-content:space-between;align-items:baseline}
-.res .head .tag{font-size:15px;color:var(--dim)}
-.verdict{font-size:76px;font-weight:900;line-height:1;margin:4px 0}
-.pass{color:var(--pass)}.fall{color:var(--fall)}.timeout{color:var(--timeout)}.wait{color:var(--dim)}
-.what{font-size:20px;min-height:27px}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
-.stat{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:6px 10px}
-.stat small{display:block;color:var(--dim);font-size:14px}
-.stat b{font-size:24px}
-video{width:100%;height:300px;background:#000;border-radius:8px;object-fit:contain}
-.novideo{height:300px;display:flex;align-items:center;justify-content:center;color:var(--dim);background:#0d1117;border-radius:8px;border:1px dashed var(--line)}
-canvas{width:100%;height:185px;margin-top:8px;background:#0d1117;border-radius:8px}
-.foot{font-size:15px;color:var(--dim);margin-top:6px;display:flex;justify-content:space-between;align-items:center;min-height:34px}
-.foot button{font-size:14px;padding:4px 10px}
-.fake{color:var(--fall);font-weight:900}
-.spin{display:inline-block;width:.8em;height:.8em;border:4px solid var(--dim);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite;margin-right:14px}
-@keyframes s{to{transform:rotate(360deg)}}
-.below{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 20px 30px}
-.wide{grid-column:1/3}
-table{border-collapse:collapse}
-th,td{padding:6px 10px;border:1px solid var(--line);text-align:center;font-size:17px}
-th{color:var(--dim);font-weight:600}
-td.c{cursor:pointer;font-weight:800;min-width:64px;color:#04121f}
-td.c.pass{background:var(--pass)}td.c.fall{background:var(--fall)}td.c.timeout{background:var(--timeout)}
-td.none{color:#444}
-.maps{display:grid;grid-template-columns:1fr 1fr;gap:20px}
-ul{margin:6px 0;padding-left:22px}
-li{margin:4px 0}
-.ev{padding:6px 10px;border-left:5px solid var(--line);margin:6px 0;background:#0d1117;border-radius:0 8px 8px 0;font-size:17px}
-.ev.failure{border-color:var(--fall)}.ev.proposal{border-color:var(--accent)}.ev.gate_ok,.ev.publish{border-color:var(--pass)}.ev.gate_rejected{border-color:var(--timeout)}
-.ev small{color:var(--dim);margin-right:8px}
-select{font:inherit;background:#21262d;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:3px 8px}
-.rule{font-size:24px;font-weight:700;color:var(--accent)}
-#r3d{padding:0 20px 12px}
-#r3d .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-#r3d .bar h2{margin:0 10px 0 0}
-#r3d .bar input[type=range]{flex:1;min-width:200px}
-#r3d .bar button{font-size:16px;padding:5px 12px;min-width:44px}
-#r3play{min-width:84px!important;font-weight:700}
-#r3time{font-variant-numeric:tabular-nums;min-width:62px;text-align:right}
-#r3speed{display:flex;gap:4px}
-.r3chip{font-size:15px;color:var(--dim)}.r3chip i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px}
-#r3stage{position:relative;margin-top:8px;height:470px;border-radius:8px;overflow:hidden}
-#r3canvas{display:block;width:100%;height:100%;margin:0;border-radius:8px;cursor:grab}
-#r3labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.r3lab{position:absolute;left:0;top:0;white-space:nowrap;font-size:15px;font-weight:600;padding:2px 8px;border-radius:6px;background:rgba(13,17,23,.82);border:1px solid var(--line)}
-#r3d .cap{font-size:15px;color:var(--dim);margin-top:6px;display:flex;justify-content:space-between;gap:20px}
-</style>
 </head>
 <body>
-<header><h1>Spot learns from a fall</h1><span id="sub">loading</span><span id="fakeflag"></span><a href="/memory" style="margin-left:auto;color:var(--accent);text-decoration:none">Memory</a></header>
-
-<div class="top">
-  <div class="panel" id="controls">
-    <h2>Sabotage</h2>
-    <label>Push force <b id="forceV">800 N</b></label>
-    <input type="range" id="force" min="0" max="1200" step="100" value="800">
-    <label>Push direction <b id="dirV">to the left</b></label>
-    <div class="dirs" id="dirs"></div>
-    <label>Push time <b id="atV">3.0 s</b></label>
-    <input type="range" id="at" min="2.5" max="3.5" step="0.1" value="3.0">
-    <label>Floor <b id="fricV">normal grip</b></label>
-    <input type="range" id="fric" min="0.1" max="1.0" step="0.1" value="1.0">
-    <label>Memory</label>
-    <div class="seg"><button id="memE">Empty memory (v0)</button><button id="memP" class="on">Published memory</button></div>
-    <label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="video" style="width:22px;height:22px"> Record video on live runs</label>
-    <div class="go"><button id="run">Run</button><button id="both">Run both</button></div>
-    <div id="msg"></div>
+<main>
+<header class="hero">
+  <div class="hero-copy">
+    <h1>Spot learns from a fall</h1>
+    <p id="sub">Loading memory…</p>
+    <a class="past-link" href="#saved-runs">Browse past runs <span aria-hidden="true">↓</span></a>
+    <a class="past-link" href="/memory">Explore memory</a>
+    <span id="fakeflag"></span>
   </div>
-  <div class="panel res" id="pE"></div>
-  <div class="panel res" id="pP"></div>
+</header>
+
+<div class="workbench">
+  <section class="panel" id="controls" aria-labelledby="settings-title">
+    <h2 id="settings-title">Experiment settings</h2>
+    <div class="settings-grid">
+      <div class="sliders">
+        <label for="force">Push force <b id="forceV">800 N</b></label>
+        <input type="range" id="force" min="0" max="1200" step="100" value="800">
+        <label for="at">Push time <b id="atV">3.0 s</b></label>
+        <input type="range" id="at" min="2.5" max="3.5" step="0.1" value="3.0">
+        <label for="fric">Floor grip <b id="fricV">normal grip</b></label>
+        <input type="range" id="fric" min="0.1" max="1.0" step="0.1" value="1.0">
+      </div>
+      <div class="direction">
+        <div class="label" id="direction-label">Push direction <b id="dirV">to the left</b></div>
+        <div class="dirs" id="dirs" role="group" aria-labelledby="direction-label"></div>
+      </div>
+      <div class="run-controls">
+        <div class="label" id="memory-label">Memory for a single run</div>
+        <div class="seg" role="group" aria-labelledby="memory-label"><button id="memE">Empty (v0)</button><button id="memP" class="on">Published</button></div>
+        <label class="record"><input type="checkbox" id="video"> Record video on live runs</label>
+        <div id="msg" role="status"></div>
+        <button id="saved-example" type="button" hidden>Replay saved comparison</button>
+        <div class="go"><button id="run">Run selected</button><button id="both">Compare both</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel results" aria-labelledby="results-title">
+    <div class="results-head">
+      <h2 id="results-title" tabindex="-1">Run comparison</h2>
+      <a class="replay-link" href="#r3d">View 3D replay</a>
+    </div>
+    <div class="comparison">
+      <div class="res" id="pE" tabindex="-1"></div>
+      <div class="res" id="pP" tabindex="-1"></div>
+    </div>
+  </section>
+
+  <div id="r3d" hidden><div class="panel">
+    <div class="bar"><h2>3D replay</h2>
+      <button id="r3play">Pause</button><input type="range" id="r3scrub" aria-label="Replay time" min="0" max="6" step="0.01" value="0"><span id="r3time">0.00 s</span>
+      <span id="r3speed"><button data-s="0.5">0.5x</button><button data-s="1" class="on">1x</button><button data-s="2">2x</button></span>
+    </div>
+    <div id="r3stage"><canvas id="r3canvas"></canvas><div id="r3labels"></div></div>
+    <figure class="height-profile">
+      <figcaption><strong>Body height</strong><span id="height-legend"></span></figcaption>
+      <div class="height-plot">
+        <span class="y-top" id="height-max"></span><span class="y-bottom" id="height-min"></span>
+        <svg id="height-lines" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Recorded body height over time"></svg>
+        <span class="threshold-label">Fall line · 0.25 m</span>
+        <i class="playhead" aria-hidden="true"></i>
+      </div>
+      <div class="time-axis"><span>0 s</span><span id="height-end"></span></div>
+    </figure>
+    <div class="cap">
+      <span>Drag to rotate · Scroll to zoom</span><span id="r3note"></span>
+      <details><summary>Replay guide</summary><p>Body pose follows the run log. Leg motion is illustrative. The robots start at the same spot and are displayed 2 m apart. The red arrow marks a push, the green glow marks a reflex, and the dashed frame marks the 0.25 m fall line.</p></details>
+    </div>
+  </div></div>
+
 </div>
-
-<div id="r3d" hidden><div class="panel">
-  <div class="bar"><h2>3D replay</h2>
-    <button id="r3play">Pause</button><input type="range" id="r3scrub" min="0" max="6" step="0.01" value="0"><span id="r3time">0.00 s</span>
-    <span id="r3speed"><button data-s="0.5">0.5x</button><button data-s="1" class="on">1x</button><button data-s="2">2x</button></span>
-    <span class="r3chip"><i style="background:#e3b341"></i>no memory</span><span class="r3chip"><i style="background:#58a6ff"></i>with memory</span>
-  </div>
-  <div id="r3stage"><canvas id="r3canvas"></canvas><div id="r3labels"></div></div>
-  <div class="cap"><span>3D replay from the run log (body pose is real, legs are illustrative). The two robots are drawn 2 m apart; each run started from the same spot. Red arrow: push. Green glow: reflex active. Red dashed frame: 0.25 m fall line. Drag to rotate, wheel to zoom.</span><span id="r3note"></span></div>
-</div></div>
-
 <div class="below">
-  <div class="panel"><h2>What the published memory holds</h2><div id="mem"></div></div>
-  <div class="panel"><h2>Scoreboard: saved cases by memory version</h2><div id="board"></div></div>
-  <div class="panel wide"><h2>Dream map: past runs by push force and direction <select id="atSel"></select></h2>
+  <section class="panel memory"><h2>Published memory</h2><div id="mem"></div></section>
+  <section class="panel scoreboard"><h2>Saved case scoreboard</h2><div id="board"></div></section>
+  <div class="panel wide" id="saved-runs"><div class="map-head"><h2>Past runs by force and direction</h2><select id="atSel" aria-label="Dream map push time"></select></div>
     <div class="maps"><div><h3>Before: empty memory</h3><div id="mapB"></div></div><div><h3 id="mapAT">After: published memory</h3><div id="mapA"></div></div></div>
-    <p style="color:var(--dim)">Click a cell to load that run above. Blank cells have not been run yet.</p></div>
-  <div class="panel"><h2>How the memory got here</h2><div id="hist"></div></div>
-  <div class="panel"><h2>What memory could not fix yet</h2><div id="unfixed"></div></div>
+    <p class="map-help">Select an outcome to replay. A dash means no run.</p></div>
+  <div class="panel"><h2>Memory history</h2><div id="hist"></div></div>
+  <div class="panel"><h2>Unresolved cases</h2><div id="unfixed"></div></div>
 </div>
+
+</main>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -131,33 +100,75 @@ const panels={empty:{el:$('pE'),timer:null},published:{el:$('pP'),timer:null}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 window.fmoRuns={};  // Latest result per panel, read by the optional 3D replay module.
 const tell3d=(mem,r)=>{window.fmoRuns[mem]=r;try{window.dispatchEvent(new CustomEvent('fmo-run',{detail:{mem}}))}catch(e){}};
-const title=m=>m==='empty'?'Before: empty memory (v0)':'After: published memory (v'+S.version+')';
+function resultHeading(mem) {
+  const empty = mem === 'empty';
+  return `<div class="head"><h2><small>${empty ? 'Before' : 'After'}</small>${empty ? 'Empty memory' : 'Published memory'}</h2><span class="version">v${empty ? 0 : S.version}</span></div>`;
+}
 
 function body(mem,live){return{push_n:+$('force').value,push_dir_deg:S.dir,push_at_s:+$('at').value,friction:+$('fric').value,memory:mem,video:$('video').checked,live:!!live}}
+function isSavedExample() {
+  return S.dir === S.exampleDir && +$('force').value === 800 &&
+    +$('at').value === 3 && +$('fric').value === 1;
+}
 function sync(){
   const f=+$('force').value,fr=+$('fric').value;
   $('forceV').textContent=f?f+' N':'no push';
   $('dirV').textContent=DNAME[S.dir];
   $('atV').textContent=(+$('at').value).toFixed(1)+' s';
   $('fricV').textContent=fr>=1?'normal grip':'slippery, friction '+fr.toFixed(1);
-  document.querySelectorAll('#dirs button').forEach(b=>b.classList.toggle('on',+b.dataset.d===S.dir));
+  document.querySelectorAll('#dirs button').forEach(b=>{
+    const selected = +b.dataset.d === S.dir;
+    b.classList.toggle('on', selected);
+    b.setAttribute('aria-pressed', selected);
+  });
   $('memE').classList.toggle('on',S.mem==='empty');$('memP').classList.toggle('on',S.mem==='published');
+  $('memE').setAttribute('aria-pressed',S.mem==='empty');
+  $('memP').setAttribute('aria-pressed',S.mem==='published');
   const bad=f>0&&fr<1;
   $('msg').textContent=bad?'One hazard per run: choose a push OR a slippery floor. Set force to 0 or floor to normal.':'';
-  $('run').disabled=$('both').disabled=bad;
+  $('run').disabled=$('both').disabled=bad || !S.loaded;
+  $('saved-example').hidden = S.exampleDir == null || isSavedExample();
+  if (!$('saved-example').hidden) $('saved-example').textContent = 'Replay saved pair · 800 N ' + DNAME[S.exampleDir];
 }
 function initControls(){
-  $('dirs').innerHTML=DIRS.map(d=>d?`<button data-d="${d[0]}">${d[1]}</button>`:'<div class="mid">Spot walks up</div>').join('');
+  $('controls').addEventListener('input',()=>{S.edited=true});
+  $('dirs').addEventListener('click',()=>{S.edited=true});
+  $('dirs').innerHTML=DIRS.map(d=>d?`<button data-d="${d[0]}"><span aria-hidden="true" class="arrow" style="--angle:${-d[0]}deg"></span>${d[1]}</button>`:'<div class="mid">Spot walks up</div>').join('');
   $('dirs').onclick=e=>{if(e.target.dataset.d!==undefined){S.dir=+e.target.dataset.d;sync()}};
   ['force','at','fric'].forEach(i=>$(i).oninput=sync);
   $('memE').onclick=()=>{S.mem='empty';sync()};$('memP').onclick=()=>{S.mem='published';sync()};
-  $('run').onclick=()=>start(S.mem);
-  $('both').onclick=()=>{start('empty');start('published')};
+  $('run').onclick=()=>{
+    start(S.mem);
+    revealResult(panels[S.mem].el);
+  };
+  $('saved-example').onclick=()=>{
+    $('force').value=800; $('at').value=3; $('fric').value=1;
+    S.dir=S.exampleDir;
+    sync();
+    $('both').click();
+  };
+  $('both').onclick=()=>{
+    start('empty');
+    start('published');
+    revealResult($('results-title'));
+  };
   sync();
 }
-function idle(mem){panels[mem].el.innerHTML=`<div class="head"><h2>${title(mem)}</h2></div><div class="verdict wait">&mdash;</div><div class="what">No run yet. Press Run.</div>`}
-function waiting(mem,text,sub){panels[mem].el.innerHTML=`<div class="head"><h2>${title(mem)}</h2></div><div class="verdict wait" style="font-size:54px"><span class="spin"></span>${esc(text)}</div><div class="what">${esc(sub)}</div>`}
-function fail(mem,text){panels[mem].el.innerHTML=`<div class="head"><h2>${title(mem)}</h2></div><div class="verdict timeout" style="font-size:54px">ERROR</div><div class="what">${esc(text)}</div>`}
+function revealResult(el) {
+  el.focus({preventScroll:true});
+  el.scrollIntoView({block:'nearest'});
+}
+function idle(mem){panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="idle"><span class="trace-icon" aria-hidden="true"></span><p>Awaiting a run</p></div>`}
+function waiting(mem,text,sub){panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="verdict wait"><span class="spin"></span>${esc(text)}</div><div class="what">${esc(sub)}</div>`}
+function fail(mem,text){
+  if (/^Unauthenticated:|no antioch\.yaml found/i.test(text)) {
+    panels[mem].el.innerHTML = resultHeading(mem) +
+      '<div class="verdict wait">Live run unavailable</div>' +
+      '<div class="what">The simulator needs an authenticated Antioch project.</div>' +
+      `<details><summary>Technical details</summary>${esc(text)}</details>`;
+    return;
+  }
+  panels[mem].el.innerHTML=`${resultHeading(mem)}<div class="verdict timeout">ERROR</div><div class="what">${esc(text)}</div>`}
 
 async function start(mem,live,custom){
   const p=panels[mem];clearInterval(p.timer);tell3d(mem,null);
@@ -182,19 +193,23 @@ async function start(mem,live,custom){
 function show(mem,r,replayed,b,note){
   const p=panels[mem],word={pass:'PASS',fall:'FALL',timeout:'TIMEOUT'}[r.result];
   const h=r.min_height_m,low=h!=null&&h<S.fallLine;
-  const vid=r.video?`<video src="${r.video}" controls autoplay muted loop playsinline></video>`:`<div class="novideo">No video for this run</div>`;
+  const vid=r.video?`<video src="${r.video}" controls autoplay muted loop playsinline></video>`:`<div class="novideo">No video recorded</div>`;
   const src=r.fake?`<span class="fake">FAKE simulator result ${esc(r.id8)}</span>`:(replayed?`replayed from run ${esc(r.id8)}`:`live run ${esc(r.id8)}`);
-  p.el.innerHTML=`<div class="head"><h2>${title(mem)}</h2><span class="tag">${r.fake?'<span class="fake">FAKE</span>':''}</span></div>
-  <div class="verdict ${r.result}">${word}${r.result==='fall'&&r.fell_at_s!=null?` <span style="font-size:34px">at ${r.fell_at_s.toFixed(2)} s</span>`:''}</div>
+  p.el.innerHTML=`${resultHeading(mem)}${r.fake?'<span class="fake">FAKE</span>':''}
+  <div class="verdict ${r.result}">${word}${r.result==='fall'&&r.fell_at_s!=null?` <span class="fall-time">at ${r.fell_at_s.toFixed(2)} s</span>`:''}</div>
   <div class="what">${esc(r.what)}</div>
   <div class="stats">
    <div class="stat"><small>Distance walked</small><b>${r.distance_m.toFixed(2)} m</b></div>
-   <div class="stat"><small>Lowest body height (fall line ${S.fallLine} m)</small><b class="${low?'fall':'pass'}">${h==null?'n/a':h.toFixed(2)+' m'}</b></div>
+   <div class="stat"><small>Lowest height</small><b class="${low?'fall':'pass'}">${h==null?'n/a':h.toFixed(2)+' m'}</b></div>
    <div class="stat"><small>Reflex fired</small><b>${r.reflex_at_s!=null?'at '+r.reflex_at_s.toFixed(2)+' s':'never'}</b></div>
-  </div>${vid}<canvas></canvas>
+  </div>${vid}<div class="chart-key"><span>Body height (m)</span><span>Sideways speed (m/s)</span><span>Push</span><span>Reflex active</span></div><canvas aria-label="Body height and sideways speed over time"></canvas>
   <div class="foot"><span>${src}${note?' &middot; '+esc(note):''}</span>${b?'<button>Run it again live</button>':''}</div>`;
   const btn=p.el.querySelector('.foot button');if(btn)btn.onclick=()=>start(mem,true,b);
-  chart(p.el.querySelector('canvas'),r);
+  if (p.chartObserver) p.chartObserver.disconnect();
+  const canvas = p.el.querySelector('canvas');
+  chart(canvas,r);
+  p.chartObserver = new ResizeObserver(() => chart(canvas,r));
+  p.chartObserver.observe(canvas);
   tell3d(mem,r);
 }
 
@@ -202,7 +217,7 @@ function chart(c,r){
   const s=r.series;if(!s||!s.t.length)return;
   const dpr=window.devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*dpr;c.height=H*dpr;
   const g=c.getContext('2d');g.scale(dpr,dpr);
-  const L=44,R=44,T=22,B=22,tmax=Math.max(6,s.t[s.t.length-1]);
+  const L=32,R=32,T=14,B=22,tmax=Math.max(6,s.t[s.t.length-1]);
   const x=t=>L+(W-L-R)*t/tmax,hmax=0.9,smax=Math.max(1,Math.min(6,Math.max(...s.side)));
   const yh=v=>T+(H-T-B)*(1-Math.min(v,hmax)/hmax),ys=v=>T+(H-T-B)*(1-Math.min(v,smax)/smax);
   const band=(arr,col)=>{let a=null;for(let i=0;i<=arr.length;i++){if(arr[i]&&a===null)a=i;if(!arr[i]&&a!==null){g.fillStyle=col;g.fillRect(x(s.t[a]),T,Math.max(3,x(s.t[i-1]+0.1)-x(s.t[a])),H-T-B);a=null}}};
@@ -211,10 +226,8 @@ function chart(c,r){
   g.setLineDash([6,5]);g.strokeStyle='#f85149';g.beginPath();g.moveTo(L,yh(S.fallLine));g.lineTo(W-R,yh(S.fallLine));g.stroke();g.setLineDash([]);
   const line=(arr,y,col)=>{g.strokeStyle=col;g.lineWidth=2.5;g.beginPath();arr.forEach((v,i)=>i?g.lineTo(x(s.t[i]),y(v)):g.moveTo(x(s.t[i]),y(v)));g.stroke()};
   line(s.side,ys,'#e3b341');line(s.height,yh,'#e6edf3');
-  g.font='13px sans-serif';g.fillStyle='#e6edf3';g.fillText('body height (m)',L,15);
-  g.fillStyle='#e3b341';g.fillText('sideways speed (m/s)',L+115,15);
-  g.fillStyle='#f85149';g.fillText('push',L+265,15);g.fillStyle='#58a6ff';g.fillText('reflex active',L+305,15);
-  g.fillStyle='#f85149';g.fillText('fall line',W-R-52,yh(S.fallLine)-4);
+  g.font='12px sans-serif';
+  g.fillStyle='#f85149';g.fillText('fall '+S.fallLine+' m',W-R-66,yh(S.fallLine)-4);
   g.fillStyle='#9aa4af';for(let t=0;t<=tmax;t++)g.fillText(t+'s',x(t)-6,H-6);
   g.fillStyle='#e6edf3';g.fillText(hmax.toFixed(1),8,T+10);g.fillText('0',8,H-B);
   g.fillStyle='#e3b341';g.fillText(smax.toFixed(1),W-R+6,T+10);g.fillText('0',W-R+6,H-B);
@@ -228,12 +241,81 @@ function grid(el,cells,side,at){
   let h='<table><tr><th>push</th>'+forces.map(f=>`<th>${f} N</th>`).join('')+'</tr>';
   for(const d of dirs){h+=`<tr><th>${DNAME[d]}</th>`;
     for(const f of forces){const m=mine.filter(c=>c.push_n===f&&(c.dir===-180?180:c.dir)===d).sort((a,b)=>b.started_at-a.started_at)[0];
-      h+=m?`<td class="c ${m.result}" data-run="${m.run_id}" data-side="${side}">${m.result}</td>`:'<td class="none">&middot;</td>'}
+      h+=m?`<td><button class="cell ${m.result}" data-run="${m.run_id}" data-side="${side}">${m.result}</button></td>`:'<td class="none">—</td>'}
     h+='</tr>'}
   el.innerHTML=h+'</table>';
   el.onclick=async e=>{const id=e.target.dataset.run;if(!id)return;const mem=e.target.dataset.side==='before'?'empty':'published';
     const r=await (await fetch('/api/run/'+id)).json();if(r.error)return;
-    const p=r.params;show(mem,r,true,{push_n:p.push_n||0,push_dir_deg:p.push_dir_deg||0,push_at_s:p.push_at_s||3,friction:p.friction||1,video:false});window.scrollTo({top:0,behavior:'smooth'})};
+    const p=r.params;show(mem,r,true,{push_n:p.push_n||0,push_dir_deg:p.push_dir_deg||0,push_at_s:p.push_at_s||3,friction:p.friction||1,video:false});revealResult(panels[mem].el)};
+}
+
+const outcomes = {
+  pass: {symbol: '✓', label: 'Pass'},
+  fall: {symbol: '×', label: 'Fall'},
+  timeout: {symbol: '◷', label: 'Timeout'}
+};
+
+function outcomeMark(result) {
+  const known = Object.hasOwn(outcomes, result);
+  const mark = known ? outcomes[result] : {symbol: result ? '?' : '—', label: result || 'No result'};
+  return `<span class="outcome-mark ${known ? result : 'missing'}" title="${esc(mark.label)}"><span aria-hidden="true">${esc(mark.symbol)}</span><span class="sr-only">${esc(mark.label)}</span></span>`;
+}
+
+function renderMemory(memory) {
+  const limits = memory.walk_limit == null || memory.turn_limit == null
+    ? `<p>${memory.settings.map(esc).join(' · ')}</p>`
+    : `<dl class="limits"><div><dt>Walk limit</dt><dd>${esc(memory.walk_limit)} <small>m/s</small></dd></div>
+        <div><dt>Turn limit</dt><dd>${esc(memory.turn_limit)} <small>rad/s</small></dd></div></dl>`;
+  const rules = memory.rules.map((text, i) => {
+    const trigger = memory.triggers?.[i];
+    if (!trigger) return `<p>${esc(text)}</p>`;
+    return `<div class="trigger"><span>${esc(trigger.condition)}</span><b aria-label="then">→</b><span>${esc(trigger.action)}</span></div>`;
+  }).join('');
+  $('mem').innerHTML = limits + (rules || '<p>No in-run rules.</p>');
+}
+
+function renderScoreboard(rows) {
+  const el = $('board');
+  if (!rows.length) { el.textContent = 'No saved case checks yet.'; return; }
+  const cases = [...new Set(rows.flatMap(row => Object.keys(row.results)))].sort();
+  const legend = Object.entries(outcomes).map(([key, value]) =>
+    `<span>${outcomeMark(key)} ${value.label}</span>`).join('');
+  const headings = cases.map(id => `<th scope="col">${esc(id.replace('case_', 'Case '))}</th>`).join('');
+  const checks = rows.map((row, i) => {
+    const values = Object.values(row.results);
+    const passed = values.filter(v => v === 'pass').length;
+    const cells = cases.map(id => `<td>${outcomeMark(row.results[id])}</td>`).join('');
+    return `<tr><th scope="row">v${esc(row.version)} <small>Check ${i + 1}</small></th>${cells}<td class="pass-total">${passed}/${values.length}</td></tr>`;
+  }).join('');
+  const notes = rows.map((row, i) => `<li><b>Check ${i + 1} · v${esc(row.version)}</b> ${esc(row.event)}</li>`).join('');
+  const expanded = el.querySelector('details')?.open;
+  el.innerHTML = `<div class="matrix-scroll"><table class="matrix" aria-label="Saved case outcomes by check"><thead><tr><th scope="col">Memory</th>${headings}<th scope="col">Passed</th></tr></thead><tbody>${checks}</tbody></table></div>
+    <div class="matrix-key">${legend}</div><details ${expanded ? 'open' : ''}><summary>Check notes</summary><ol class="notes">${notes}</ol></details>`;
+}
+
+const eventNames = {failure: 'Failure', proposal: 'Proposed fix', gate_ok: 'Fix accepted', gate_rejected: 'Fix rejected', publish: 'Published'};
+
+function renderHistory(events) {
+  const el = $('hist');
+  if (!events.length) { el.textContent = 'No events yet.'; return; }
+  const expanded = new Set(Array.from(el.querySelectorAll('details[open]'), item => item.dataset.key));
+  const episodes = [];
+  for (const event of events) {
+    let episode = episodes.at(-1);
+    if (!episode || episode[0].case !== event.case || event.kind === 'failure') {
+      episode = [];
+      episodes.push(episode);
+    }
+    episode.push(event);
+  }
+  el.innerHTML = episodes.map((episode, i) => {
+    const first = episode[0], last = episode.at(-1);
+    const key = String(first.id || i);
+    const steps = episode.map(e => `<li><strong>${esc(eventNames[e.kind] || e.kind)}</strong><small>${esc((e.at || '').slice(11,16))} · v${esc(e.version ?? '—')}</small><p>${esc(e.text)}</p></li>`).join('');
+    return `<details class="episode" data-key="${esc(key)}" ${expanded.has(key) ? 'open' : ''}><summary>
+      <b>${esc((first.case || 'Other events').replace('case_', 'Case '))}</b>
+      <span>${episode.length} events · ${esc(eventNames[last.kind] || last.kind)}</span></summary><ol class="timeline">${steps}</ol></details>`;
+  }).join('');
 }
 
 async function loadState(){
@@ -241,17 +323,20 @@ async function loadState(){
   const first=!S.loaded;S.loaded=true;S.version=st.version;S.fallLine=st.fall_line_m;S.fake=st.fake;S.cells=st.dream;
   $('sub').textContent=`Published memory v${st.version} · ${st.runs} past runs ready for instant replay`;
   $('fakeflag').textContent=st.fake?'FAKE SIMULATOR MODE':'';
-  $('memP').textContent=`Published memory (v${st.version})`;$('mapAT').textContent=`After: published memory (v${st.version})`;
-  if(first){idle('empty');idle('published')}
-  $('mem').innerHTML='<ul>'+st.memory.settings.map(s=>`<li>${esc(s)}</li>`).join('')+'</ul>'+(st.memory.rules.length?st.memory.rules.map(r=>`<p class="rule">${esc(r)}</p>`).join(''):'<p>No in-run rules.</p>');
-  const sb=st.history.scoreboard,cases=[...new Set(sb.flatMap(r=>Object.keys(r.results)))].sort();
-  $('board').innerHTML='<table><tr><th>memory</th>'+cases.map(c=>`<th>${esc(c.replace('case_','case '))}</th>`).join('')+'<th style="text-align:left">what happened</th></tr>'+
-    sb.map(r=>`<tr><th>v${r.version}</th>`+cases.map(c=>r.results[c]?`<td class="c ${r.results[c]}" style="cursor:default">${r.results[c]}</td>`:'<td class="none">&middot;</td>').join('')+`<td style="text-align:left;font-size:15px">${esc(r.event)}</td></tr>`).join('')+'</table>';
+  $('memP').textContent=`Published (v${st.version})`;$('mapAT').textContent=`After: published memory (v${st.version})`;
+  S.exampleDir=st.example_dir;
+  if(first){
+    if(S.exampleDir != null && !S.edited) S.dir=S.exampleDir;
+    idle('empty');idle('published');
+  }
+  sync();
+  renderMemory(st.memory);
+  renderScoreboard(st.history.scoreboard);
   const ats=[...new Set(st.dream.map(c=>c.at))].sort((a,b)=>a-b),sel=$('atSel'),cur=sel.value?+sel.value:(ats.includes(3)?3:ats[0]);
-  sel.innerHTML=ats.map(a=>`<option value="${a}" ${a===cur?'selected':''}>push at ${a.toFixed(1)} s</option>`).join('');
+  sel.innerHTML=ats.map(a=>`<option value="${a}" ${a===cur?'selected':''}>push at ${a.toLocaleString('en',{minimumFractionDigits:1,maximumFractionDigits:3})} s</option>`).join('');
   const draw=()=>{grid($('mapB'),st.dream,'before',+sel.value);grid($('mapA'),st.dream,'after',+sel.value)};sel.onchange=draw;draw();
-  $('hist').innerHTML=st.history.events.map(e=>`<div class="ev ${e.kind}"><small>${esc((e.at||'').slice(11,16))} ${esc(e.case||'')}</small>${esc(e.text)}</div>`).join('')||'<p>No events.</p>';
-  $('unfixed').innerHTML=st.history.unfixed.length?st.history.unfixed.map(u=>`<div class="ev gate_rejected"><b class="${u.result}">${u.result.toUpperCase()}</b> &nbsp;${esc(u.case.replace('_',' '))}: ${esc(u.what)}</div>`).join('')+'<p style="color:var(--dim)">These stay red on the scoreboard. The gate accepts a fix only if it fixes its own case and breaks nothing that passed before. Cases that were already failing stay red.</p>':'<p>Every saved case passes.</p>';
+  renderHistory(st.history.events);
+  $('unfixed').innerHTML=st.history.unfixed.map(u=>`<div class="unresolved"><b class="${esc(u.result)}">${esc(u.result)}</b> ${esc(u.case.replace('_',' '))}<p>${esc(u.what)}</p></div>`).join('') + (st.history.unfixed.length ? '<p>A fix must pass its own case and preserve every previously passing case.</p>' : '<p>Every saved case passes.</p>');
 }
 initControls();loadState().catch(e=>{$('sub').textContent='Could not load: '+e});
 </script>

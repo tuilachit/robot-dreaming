@@ -45,6 +45,24 @@ def test_replay_index_finds_hero_runs(tmp_path):
     assert len(index.all()) == 2
 
 
+def test_example_uses_two_matching_recordings(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    (memory / "active.json").write_text(json.dumps(V2))
+    app = App(tmp_path)
+    for run_id, reflex in (("b" * 32, ""), ("c" * 32, "side_speed>0.6:adapt_gain=1.2")):
+        _run(tmp_path, run_id, reflex, "pass")
+        path = tmp_path / "outputs" / run_id / "run.json"
+        item = json.loads(path.read_text())
+        item["params"]["push_dir_deg"] = 45
+        path.write_text(json.dumps(item))
+        app.index.add(run_id)
+        assert app.state()["example_dir"] == (45 if reflex else None)
+    for choice in ("empty", "published"):
+        response = app.submit(dict(HERO, push_dir_deg=45, memory=choice))
+        assert response["replay"]["fake"] is False
+
+
 def _floor(root, run_id, friction, started_at, marker):
     """Turn a fixture run into a no-push walk on a floor with this friction, started at this time."""
     path = root / "outputs" / run_id / "run.json"
@@ -208,6 +226,10 @@ def test_vendor_files_served_and_traversal_refused(tmp_path):
         for path in ("/vendor/../index.html", "/vendor/../../web.py", "/vendor/..%2f..%2fweb.py", "/vendor/%2e%2e/index.html",
                      "/vendor/", "/vendor/nope.js", "/vendor/.hidden", "/vendor//etc/passwd", "/vendor/sub/three.module.js"):
             assert _get(port, path)[0] == 404, path
+        for path, mime in (("/demo.css", "text/css"), ("/assets/spot-walk.jpg", "image/jpeg"),
+                           ("/assets/figtree.ttf", "font/ttf"), ("/assets/glow-peach.svg", "image/svg+xml")):
+            status, kind, body = _get(port, path)
+            assert status == 200 and kind.startswith(mime) and body, path
         status, _, body = _get(port, "/")
         assert status == 200 and b'src="/replay3d.js"' in body and b"cdn" not in body.lower()
         status, _, body = _get(port, "/api/run/" + "e" * 32)

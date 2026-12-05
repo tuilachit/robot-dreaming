@@ -266,6 +266,7 @@ def memory_words(memory):
     names = {"side_speed": "sideways speed", "tilt": "body tilt", "tilt_rate": "tilt rate", "adapt_gain": "the policy's output gain",
              "max_speed": "walking speed"}
     rules = []
+    triggers = []
     for rule in memory.get("rules", []):
         when, change = rule.get("when") or {}, rule.get("set") or {}
         signal = names.get(when.get("signal"), str(when.get("signal")))
@@ -274,7 +275,19 @@ def memory_words(memory):
             rules.append(f"When {signal} goes above {when['above']:g}, {actions}")
         else:
             rules.append(f"When {json.dumps(when)}, {actions}")
-    return {"settings": lines, "rules": rules}
+        threshold = when.get("above")
+        if isinstance(threshold, (int, float)) and when.get("signal") and change:
+            unit = " m/s" if when["signal"] == "side_speed" else ""
+            triggers.append({
+                "condition": f"{signal} > {threshold:g}{unit}",
+                "action": ", ".join(f"{names.get(k, k)} = {v:g}" for k, v in change.items()),
+            })
+        else:
+            triggers.append(None)
+    return {
+        "settings": lines, "rules": rules, "triggers": triggers,
+        "walk_limit": settings.get("max_speed", 1.0), "turn_limit": settings.get("turn_speed_cap", 1.0),
+    }
 
 
 def history(root, version):
@@ -380,12 +393,21 @@ class App:
                 cells.append({"side": tag, "push_n": float(p["push_n"]), "dir": float(p.get("push_dir_deg", 0)),
                               "at": round(float(p.get("push_at_s", 3.0)), 2), "result": run["result"],
                               "run_id": run["run_id"], "started_at": run["started_at"]})
+        # Prefer the original left push when both recordings exist, then try the
+        # forward-left demo under identical force, timing and floor conditions.
+        example_dir = None
+        for direction in (90, 45):
+            case = build_case({"push_n": 800, "push_at_s": 3, "push_dir_deg": direction})
+            if all(self.index.find(scenario_params(case, mem)) for mem in (EMPTY_MEMORY, active)):
+                example_dir = direction
+                break
         return {
             "fake": self.fake,
             "version": active.get("version", 0),
             "memory": memory_words(active),
             "history": history(self.root, active.get("version", 0)),
             "dream": cells,
+            "example_dir": example_dir,
             "runs": len(runs),
             "fall_line_m": FALL_LINE_M,
         }
@@ -497,13 +519,23 @@ class App:
 WEB = Path(__file__).parent / "web"
 PAGE = WEB / "index.html"
 STATIC_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
-STATIC_TYPES = {".js": "text/javascript; charset=utf-8"}
+PAGE_ASSETS = {
+    "/replay3d.js", "/demo.css", "/assets/spot-walk.jpg", "/assets/figtree.ttf", "/assets/OFL.txt",
+    "/assets/glow-peach.svg", "/assets/glow-amber.svg", "/assets/glow-rose.svg",
+}
+STATIC_TYPES = {
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".jpg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".ttf": "font/ttf",
+}
 
 
 def static_path(path):
-    """A page asset for /replay3d.js or /vendor/<name>, or None. Only plain names of files that exist."""
-    if path == "/replay3d.js":
-        return WEB / "replay3d.js"
+    """Resolve a known page asset or a plain filename in the vendor directory."""
+    if path in PAGE_ASSETS:
+        return WEB / path[1:]
     if not path.startswith("/vendor/"):
         return None
     name = path[len("/vendor/"):]
@@ -549,7 +581,7 @@ def handler_for(app):
                     return self._send(200 if detail else 404, detail or {"error": "No such run"})
                 if path.startswith("/video/"):
                     return self._video(app.video_path(path.rsplit("/", 1)[1]))
-                if path == "/replay3d.js" or path.startswith("/vendor/"):
+                if path in PAGE_ASSETS or path.startswith("/vendor/"):
                     file = static_path(path)
                     if file is None:
                         return self._send(404, {"error": "Not found"})

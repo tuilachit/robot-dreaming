@@ -7,4 +7,4 @@ is replaced only after the verify gate passes on every saved case.
 - `lessons.json`: one-off fixes, each tied to the case that caused it.
 - `rules.json`: lessons merged into general rules with conditions.
 
-Owner: Roy. Shapes are in `CONTRACTS.md`. These files are committed.
+Owner: Luke. Shapes are in `CONTRACTS.md`. These files are committed.

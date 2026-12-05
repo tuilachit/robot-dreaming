@@ -1,67 +1,44 @@
-# Tasks for Luke: failure to training data
+# Tasks for Luke: training data to behaviour
 
-Read `PROJECT_CONTEXT.md` first. This file covers Luke's half of the robot
-brain. Roy owns the other half, described in `TASKS_ROY.md`. Shapes marked
-"proposed" are a starting point: change them if needed, but tell Roy first.
+Read `PROJECT_CONTEXT.md` first. This file covers your half of the robot brain.
+Roy owns the other half. Shapes marked "proposed" are a starting point: change
+them if you need to, but tell Roy first.
 
 ## The pipeline, and who owns what
 
-1. Failure data. Raw run logs from the simulation, stored in Alloy. (Luke
-   receives these from the simulation pair)
-2. Processing. Each log becomes clean records. (Luke)
+1. Failure data. Raw run logs from the simulation, stored in Alloy.
+2. Processing. Each log becomes clean records. (Roy)
 3. Training data. A table of those records. Dreaming adds rows by replaying each
-   failure with variations. (Luke)
+   failure with variations. (Roy)
 4. Behaviour update. The table is used to change what the robot does next time.
-   (Roy)
+   (Luke)
 
-Luke turns failures into training data. Roy turns training data into better
+Roy turns failures into training data. You turn training data into better
 behaviour. The two halves meet at one thing: the training-data table.
 
-## What Luke owns
+## What you own
 
-1. Case files. When a run fails, save the exact setup as a small JSON file that
-   anyone can rerun: robot, seed, start, goal, the sabotage and its timing, and
-   how the run failed.
-2. Processing. Read a run log and extract one record per time step: what the
-   robot sensed, what it commanded, and what happened next.
-3. The training-data table. Build it from those records and write it under
-   `data/`. Label each row with whether the robot fell within the next second.
-4. Dreaming, the data side. Take a saved case and generate variations of it,
-   such as a steeper slope, a later shove, lower friction or a new seed. Run
-   each variation and add its rows to the table. One real failure becomes
-   hundreds of labelled rows.
-5. `run_case`. The one function that runs a case with a given memory file and
-   returns the result. It calls a fake simulator first and real Antioch runs
-   once the simulation pair is ready. Roy's verify gate calls it.
-6. Alloy. Upload run logs and failure data, so runs can be compared there.
-7. The contact point with the simulation pair: the case file and the run log
-   format are agreed with them.
+1. Diagnose. An OpenAI model reads the rows for a failed case and proposes a
+   lesson: which setting to change, to what value, and why.
+2. Consolidate. The model merges one-off lessons into general rules with
+   conditions, such as "when friction is low, cap the speed".
+3. The verify gate. Before any change is published, rerun the failed case and
+   every older case with it. Keep the change only if the failure is fixed and
+   nothing else breaks.
+4. Publish. Write `memory/active.json`, the file the robot loads each run.
+5. Scoreboard. Pass or fail for every saved case, for each memory version, plus
+   time to fix.
+6. Stretch: the small network. Train a tiny model on the table that predicts the
+   chance of a fall in the next second. The command layer slows down when that
+   is high. It goes through the same verify gate as a rule. If it is not ready,
+   the robot runs on rules alone.
 
-## What Luke gets from the simulation pair
+The walking policy stays frozen. Nothing you build retrains it.
 
-A run log (proposed), one JSON line per time step, plus a short summary:
+## What you get from Roy
 
-    {"t_s": 3.2, "pos": [1.4, 0.0, 0.9], "slope_deg": 12.0, "friction": 0.8,
-     "obstacle_dist_m": 2.1, "speed_mps": 1.0, "turn_rate": 0.0, "push_n": 0.0,
-     "cmd": [1.0, 0.0, 0.0], "upright": true}
-
-    summary: {"result": "fall", "t_s": 4.1, "case_id": "case_007"}
-
-Until real logs exist, Luke writes an example log by hand and builds against it.
-
-## What Luke produces
-
-A case file (proposed), in `cases/`:
-
-    {"schema": 1, "id": "case_007", "robot": "h1", "seed": 7,
-     "task": {"start": [0, 0], "goal": [6, 0], "timeout_s": 30},
-     "sabotage": {"type": "slope", "t_s": 2.0, "params": {"slope_deg": 12}},
-     "failure": {"kind": "fall", "t_s": 4.1}, "origin_run": "run_abc"}
-
-Sabotage types: `obstacle_drop`, `low_friction`, `push`, `sharp_turn`, `slope`.
-Failure kinds: `fall`, `collision`, `timeout`.
-
-The training-data table (proposed), one row per time step, as CSV or JSON lines:
+The training-data table (proposed). One row per time step of a run, as a CSV or
+JSON lines file under `data/`:
 
 - `case_id`, `run_id`, `t_s`: which case, which run, and the time in the run.
 - Sensed conditions: `slope_deg`, `friction`, `obstacle_dist_m`, `speed_mps`,
@@ -70,34 +47,62 @@ The training-data table (proposed), one row per time step, as CSV or JSON lines:
 - Outcome: `fell_within_1s` (0 or 1), and `run_result` (pass, fall, collision
   or timeout).
 
-The function Roy's verify gate calls (proposed):
+A function to rerun a case (proposed), which your verify gate calls:
 
     run_case(case, memory) -> {"result": "pass" | "fall" | "collision" | "timeout",
                                "t_s": float, "log_path": str}
 
+Until the real simulation works, this calls a small fake simulator. The fake is
+labelled as fake and is swapped for real Antioch runs before the video.
+
+## What you produce
+
+A lesson (proposed):
+
+    {"id": "L003", "set": {"low_friction_speed": 0.4},
+     "why": "Slipped at 1.0 m/s on the low-friction patch",
+     "source_case": "case_007", "verified": {"passed": 6, "broke": 0}}
+
+A rule (proposed):
+
+    {"id": "R001", "when": {"signal": "friction", "below": 0.4},
+     "set": {"max_speed": 0.4}, "from_lessons": ["L003", "L005"]}
+
+The published memory, `memory/active.json` (proposed):
+
+    {"version": 4, "settings": {"max_speed": 1.0, "obstacle_margin_m": 0.5},
+     "rules": [ ...rules... ], "head": null}
+
+Settings a lesson or rule may change: `max_speed`, `turn_speed_cap`,
+`replan_interval_s`, `obstacle_margin_m`, `low_friction_speed`,
+`settle_after_push_s`. The model picks from this list. It does not invent new
+ones.
+
+The simulation pair's command layer reads `memory/active.json`, so agree any
+change to its shape with them too.
+
 ## Suggested order
 
-- By 1:30pm: the fake simulator, `run_case`, two hand-written case files, and a
-  hand-written table of about 20 rows shared with Roy.
-- By 2:30pm: processing turns a log into table rows. This is also the kill test
-  for the whole project: at least two sabotages that fail reliably and can be
-  fixed reliably.
-- By 3:30pm: the variation generator works and a dream adds rows to the table.
-- By 4:30pm: `run_case` calls real Antioch runs, and logs are uploaded to Alloy.
+- By 1:30pm: diagnose works on a hand-written table of about 20 rows and returns
+  a lesson.
+- By 2:30pm: the verify gate runs against the fake simulator and publishes
+  `memory/active.json`.
+- By 3:30pm: consolidation into rules, and the scoreboard.
+- By 4:30pm: everything runs on real Antioch runs. Start the small network only
+  if the rest works.
 - 5:00pm: stop adding features. We record the video.
 
 ## Where things go
 
-- `fmo/cases.py`, `fmo/process.py`, `fmo/dream.py`, `fmo/runner.py`,
-  `fmo/fake_sim.py`, `fmo/alloy_upload.py`. These names are suggestions.
-- `cases/`: case files. Committed.
-- `data/` and `outputs/`: the table and run logs. Not committed.
+- `fmo/diagnose.py`, `fmo/consolidate.py`, `fmo/verify.py`, `fmo/report.py`,
+  `fmo/head.py` (stretch). These names are suggestions.
+- `memory/`: lessons, rules and `active.json`. Committed.
+- `data/` and `outputs/`: not committed.
 
 ## Notes
 
-- The fake simulator is labelled as fake and is swapped for real runs before the
-  video.
-- The team shares one GPU session at a time. A dream of many variations must be
-  small enough to finish, so start with about ten variations per case.
-- Alloy reads MCAP recordings, not JSON lines. How we upload is not decided yet.
-- The walking policy stays frozen. Nothing here retrains it.
+- You need an OpenAI API key in a local `.env`. Do not commit it.
+- Do not wait for real logs. Write a small example table by hand and build
+  against it.
+- A change that has not passed the verify gate never reaches `active.json`.
+- Label anything mocked. Show failures the loop could not fix.

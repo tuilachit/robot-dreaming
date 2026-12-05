@@ -46,8 +46,8 @@ Work in your own folders. Ask before editing someone else's.
 | --- | --- | --- |
 | `sim/` | Scenarios, sabotages and the command layer | Simulation pair |
 | `fmo/` | Robot brain: cases, processing, dreaming, diagnosis, verify gate | Luke and Roy |
-| `cases/` | Saved failures, one JSON file each | Luke |
-| `memory/` | What the robot has learned. `active.json` is what it loads | Roy |
+| `cases/` | Saved failures, one JSON file each | Roy |
+| `memory/` | What the robot has learned. `active.json` is what it loads | Luke |
 | `data/`, `outputs/` | Training table and run logs. Not committed | Everyone |
 | `CONTRACTS.md` | Shared shapes | Everyone, after agreeing in chat |
 

@@ -7,7 +7,7 @@ file in the same commit.
 
 ## 1. Case file
 
-Written by Luke. Read by the simulation, to rerun a failure exactly.
+Written by Roy. Read by the simulation, to rerun a failure exactly.
 Lives in `cases/case_NNN.json`.
 
     {"schema": 1, "id": "case_007", "robot": "h1", "seed": 7,
@@ -20,7 +20,7 @@ Failure kinds: `fall`, `collision`, `timeout`.
 
 ## 2. Memory file
 
-Written by Roy. Read by the simulation's command layer at the start of each run.
+Written by Luke. Read by the simulation's command layer at the start of each run.
 Lives in `memory/active.json`. The committed file holds the defaults.
 
     {"version": 4,
@@ -37,7 +37,7 @@ network's weights, or null.
 
 ## 3. Run log
 
-Written by the simulation. Read by Luke.
+Written by the simulation. Read by Roy.
 Lives in `outputs/<run_id>/log.jsonl`, one line per time step:
 
     {"t_s": 3.2, "pos": [1.4, 0.0, 0.9], "slope_deg": 12.0, "friction": 0.8,
@@ -53,7 +53,7 @@ Plus `outputs/<run_id>/summary.json`:
 
 ## 4. Training-data table
 
-Written by Luke. Read by Roy. Lives in `data/`, one row per time step.
+Written by Roy. Read by Luke. Lives in `data/`, one row per time step.
 
 - `case_id`, `run_id`, `t_s`
 - Sensed: `slope_deg`, `friction`, `obstacle_dist_m`, `speed_mps`, `turn_rate`,
@@ -63,7 +63,7 @@ Written by Luke. Read by Roy. Lives in `data/`, one row per time step.
 
 ## 5. Running a case
 
-Written by Luke. Called by Roy's verify gate.
+Written by Roy. Called by Luke's verify gate.
 
     run_case(case, memory) -> {"result": "pass" | "fall" | "collision" | "timeout",
                                "t_s": float, "log_path": str}

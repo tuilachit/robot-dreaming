@@ -104,6 +104,21 @@ Measured on Antioch (2 m/s for 6 s, no push):
 The slip threshold lies between 0.1 and 0.3. Runs from before this change
 ignore most of the friction setting.
 
+### Walk across a slippery strip
+
+`friction` sets the surrounding floor friction. A positive `patch_length_m`
+adds a flat blue strip at `patch_start_x_m` in world coordinates.
+`patch_friction` must be lower than the surrounding floor friction.
+
+```bash
+uv run antioch scenario run --paths sim/walk.py walk_smoke --no-stream \
+  --set patch_start_x_m=1.5 --set patch_length_m=2 --set patch_friction=0.02
+```
+
+The run reports when Spot's base first enters the strip. The pose log includes
+`on_slippery_patch` and the friction of the floor directly below the base.
+Individual feet can cross the boundary at different times.
+
 ## See it
 
 ### Live, in the Antioch Console
@@ -152,24 +167,33 @@ uv run antioch scenario download RUN_ID --output outputs/RUN_ID
 Open `outputs/RUN_ID/walk_smoke_frames.png` in your editor, or open the
 `console` link that `scenario show` prints.
 
+### Save both GIF and MP4
+
+`record_both=true` saves `walk.gif` and `walk_smoke.mp4` from the same run.
+It enables the follow-camera video even if `video=false` is passed.
+
+```bash
+uv run antioch scenario run --paths sim/walk.py walk_smoke --no-stream \
+  --set patch_length_m=2 --set record_both=true
+uv run antioch scenario download RUN_ID --artifact walk.gif --artifact walk_smoke.mp4
+```
+
 ### As an MP4
 
 Each run records a video by default: the camera follows Spot from behind and
 to the right, at 25 fps. A caption bar shows time, command and friction, a red
 `PUSH` label shows while the push is on, and `FELL at …` stays on after a fall.
 
-The pinned cloud engine has no ffmpeg, so the run saves the captioned frames
-as JPEGs in `walk_smoke_video_frames.zip` (about 25 MB for 7 s). Make the
-MP4 on your machine:
+The project image includes FFmpeg and writes `walk_smoke.mp4` directly. Older
+images without FFmpeg save the captioned frames as JPEGs in
+`walk_smoke_video_frames.zip`. Convert those archives locally with:
 
 ```bash
 uv run --with imageio-ffmpeg python scripts/frames_to_mp4.py outputs/RUN_ID/walk_smoke_video_frames.zip
 ```
 
-This writes `outputs/RUN_ID/walk_smoke.mp4` next to the zip. The first run
-downloads `imageio-ffmpeg` (about 37 MB), which bundles ffmpeg. If the engine
-ever has ffmpeg, the scenario writes `walk_smoke.mp4` itself; the
-`video_encoder` result says which happened (`ffmpeg`, `jpeg-zip` or `off`).
+This writes `outputs/RUN_ID/walk_smoke.mp4` next to the zip. The
+`video_encoder` result reports `ffmpeg`, `jpeg-zip` or `off`.
 
 ## What a run produces
 
@@ -177,7 +201,9 @@ ever has ffmpeg, the scenario writes `walk_smoke.mp4` itself; the
 |---|---|
 | `walk_smoke.jsonl` | One line every 0.1 s: `t_s`, `pos` (x, y, z in m), `yaw_rad`, `up_z`, `friction`, `cmd` (forward, sideways, turn) and `upright`. The last line is `{"summary": {"result", "fell_at_s", "t_s"}}`. |
 | `walk_smoke_frames.png` | One viewport frame per second, left to right. |
-| `walk_smoke_video_frames.zip` | Captioned video frames at 25 fps; see [As an MP4](#as-an-mp4). Absent with `video=false`. |
+| `walk.gif` | Animated viewport recording when `record_both=true`. |
+| `walk_smoke.mp4` | Captioned follow-camera video when video recording is enabled and FFmpeg is available. |
+| `walk_smoke_video_frames.zip` | Captioned frames when video recording is enabled and FFmpeg is unavailable. |
 | `telemetry` | The Rerun recording shown in the console's Telemetry tab; see [In the Telemetry tab](#in-the-telemetry-tab-3d). |
 | `output.log` | The simulator's console output. Read it first when a run errors. |
 
@@ -226,8 +252,6 @@ left out to keep the repo small.
 - The fall thresholds (0.25 m, 60 degrees) are estimates for Spot. They
   separate the 300 N recovery from the 800 N and 1500 N falls, but have not
   been checked against slower, partial falls.
-- `run.record_video` and ffmpeg are both missing from the pinned cloud engine
-  (0.5.748), so the MP4 is made locally from the frames zip.
 - Video capture adds time to each run. Use `--set video=false` for large grids.
 - Physics runs on the CPU. NVIDIA's own Spot example runs it on the GPU; try
   that first if walking looks unstable.

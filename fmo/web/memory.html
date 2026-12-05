@@ -13,31 +13,31 @@ header span{color:var(--dim)}
 header a{color:var(--accent);text-decoration:none;margin-left:auto;font-size:17px}
 header a:hover{text-decoration:underline}
 main{padding:12px 20px 40px}
-.lead{font-size:20px;margin:4px 0 14px;max-width:1250px}
+.lead{font-size:21px;margin:4px 0 12px;max-width:1500px}
 h2{font-size:18px;margin:22px 0 8px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.05em}
 h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:15px;margin-left:10px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
 .band{display:flex;align-items:stretch;gap:0}
 .layer{flex:1 1 0;display:flex;flex-direction:column;gap:6px}
-.layer h3{margin:0;font-size:21px}
-.layer .tag{font-size:13px;color:var(--accent)}
-.layer .what{font-size:15.5px}
-.layer .meta{font-size:13.5px;color:var(--dim)}
+.layer h3{margin:0;font-size:23px}
+.layer .tag{font-size:13.5px;color:var(--accent);font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+.layer .what{font-size:16.5px}
+.layer .meta{font-size:14px;color:var(--dim)}
 .layer .meta code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:var(--text)}
-.layer ul{margin:4px 0 0;padding-left:18px;font-size:14.5px}
+.layer ul{margin:4px 0 0;padding-left:18px;font-size:15.5px}
 .layer li{margin:2px 0}
-.arrow{flex:0 0 118px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:13px;color:var(--timeout);padding:0 6px}
-.arrow b{font-size:26px;line-height:1;color:var(--dim)}
+.arrow{flex:0 0 118px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:14.5px;line-height:1.25;color:var(--timeout);padding:0 6px}
+.arrow b{font-size:34px;line-height:1;color:var(--dim)}
 .loops{display:flex;gap:10px;margin-top:8px;flex-wrap:wrap}
-.loop{font-size:14px;color:var(--dim);border:1px dashed var(--line);border-radius:8px;padding:5px 10px}
+.loop{font-size:15px;color:var(--dim);border:1px dashed var(--line);border-radius:8px;padding:5px 10px}
 .loop b{color:var(--timeout);font-weight:600}
 .graphwrap{display:grid;grid-template-columns:minmax(0,1fr) 350px;gap:12px}
 #graph{display:block;width:100%}
-.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13.5px;color:var(--dim);margin-top:6px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:14.5px;color:var(--dim);margin-top:6px}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;border:2px solid var(--line);margin-right:5px;vertical-align:-1px}
 .node rect{fill:#0d1117;stroke:var(--line);stroke-width:1.6;rx:7}
-.node text{fill:var(--text);font-size:12.5px;pointer-events:none}
-.node text.sub{fill:var(--dim);font-size:11px}
+.node text{fill:var(--text);font-size:15px;pointer-events:none}
+.node text.sub{fill:var(--dim);font-size:12.5px}
 .node{cursor:pointer}
 .node.accepted rect{stroke:var(--pass)}
 .node.rejected rect{stroke:var(--fall)}
@@ -46,18 +46,19 @@ h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:15px;mar
 .node.withdrawn rect{stroke:#6e7681;stroke-dasharray:5 3}
 .node.withdrawn text{text-decoration:line-through;fill:#8b949e}
 .node.untested rect{stroke-dasharray:3 3}
-.node.dim{opacity:.42}.edge.dim{opacity:.18}
+.node.dim rect{stroke-opacity:.45}.node.dim text{opacity:.5}.edge.dim{opacity:.25}
 .node.sel rect{stroke-width:3.4}
 .edge{fill:none;stroke:#6e7681;stroke-width:1.5}
 .edge.hot{stroke:var(--accent);stroke-width:2.3}
 .edge.faint{display:none;stroke-dasharray:4 4}
 .edge.faint.show{display:inline;stroke:var(--timeout)}
-.colhead{fill:var(--dim);font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-#detail h3{margin:0 0 4px;font-size:19px}
-#detail .kv{font-size:14px;color:var(--dim);margin:2px 0}
+.colhead{fill:var(--dim);font-size:14px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+#detail h3{margin:0 0 4px;font-size:22px}
+#detail .kv{font-size:15px;color:var(--dim);margin:2px 0}
 #detail .kv b{color:var(--text);font-weight:500}
-#detail blockquote,.step blockquote{margin:8px 0;padding:6px 10px;border-left:4px solid var(--accent);background:#0d1117;border-radius:0 8px 8px 0;font-size:15px}
-#detail{max-height:520px;overflow:auto}
+#detail blockquote,.step blockquote{margin:8px 0;padding:6px 10px;border-left:4px solid var(--accent);background:#0d1117;border-radius:0 8px 8px 0;font-size:16px}
+#detail{max-height:560px;overflow:auto;overflow-wrap:anywhere}
+*{scrollbar-color:#30363d transparent}
 .pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12.5px;font-weight:700;color:#04121f;background:var(--dim);margin-right:6px}
 .pill.accepted,.pill.pass{background:var(--pass)}.pill.rejected,.pill.fall{background:var(--fall)}
 .pill.timeout,.pill.failed{background:var(--timeout)}.pill.in_force{background:var(--accent)}
@@ -71,19 +72,21 @@ h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:15px;mar
 select,button{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer}
 button:hover{border-color:var(--accent)}
 .dots{display:flex;gap:6px;flex-wrap:wrap}
-.dot{font-size:13px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);cursor:pointer;color:var(--dim)}
+.dot{font-size:14.5px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);cursor:pointer;color:var(--dim)}
 .dot.on{border-color:var(--accent);color:var(--text);background:#10243d}
-.step h3{margin:0 0 4px;font-size:22px}
-.step .when{font-size:13.5px;color:var(--dim)}
-.step .text{font-size:17px;margin:8px 0}
+.step h3{margin:0 0 4px;font-size:25px}
+.step .when{font-size:14.5px;color:var(--dim)}
+.step .text{font-size:19px;margin:8px 0}
 .io{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
-.io>div{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14.5px}
+.io>div{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:15.5px}
 .io h4{margin:0 0 4px;font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em}
 .io ul{margin:0;padding-left:18px}
-.honest{margin-top:8px;font-size:14.5px;color:var(--timeout)}
+.honest{margin-top:8px;font-size:15.5px;color:var(--timeout)}
+.role{font-size:17px;margin:0 0 10px;padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--timeout);border-radius:0 8px 8px 0;background:#0d1117}
+.step .kv,.force .kv{font-size:15px;color:var(--dim);margin:4px 0}.step .kv b{color:var(--text)}
 .force .big{font-size:34px;font-weight:800}
-.force ul{margin:4px 0;padding-left:18px;font-size:15px}
-.prov{font-size:15px;border-left:4px solid var(--accent);padding:4px 10px;margin:8px 0;background:#0d1117;border-radius:0 8px 8px 0}
+.force ul{margin:4px 0;padding-left:18px;font-size:16px}
+.prov{font-size:16.5px;border-left:4px solid var(--accent);padding:4px 10px;margin:8px 0;background:#0d1117;border-radius:0 8px 8px 0}
 .notes{font-size:13.5px;color:var(--dim)}
 .notes li{margin:2px 0}
 #err{color:var(--fall);font-weight:700}
@@ -92,7 +95,7 @@ button:hover{border-color:var(--accent)}
 <body>
 <header><h1>Spot's memory</h1><span id="sub">loading</span><a href="/">&larr; Back to the demo</a></header>
 <main>
-<p class="lead">This is everything the robot remembers between runs, and where each piece came from: a failure in the simulator, a proposed fix, a test that the fix really works, and the rule the robot now walks with. The walking policy itself is never retrained; only this memory changes.</p>
+<p class="lead">This is everything the robot remembers between runs, and where each piece came from: a failure in the simulator, a proposed fix, a test that the fix really works, and the rule the robot now walks with. The walking policy itself stays frozen; only this memory changes.</p>
 <div id="err"></div>
 
 <h2>Memory layers <small>from fastest to slowest</small></h2>
@@ -115,9 +118,10 @@ button:hover{border-color:var(--accent)}
   <div class="panel" id="detail"></div>
 </div>
 
-<h2>How one failure became memory</h2>
+<h2>How one failure became memory <small>step through one case in time order, with the text recorded at each step</small></h2>
 <div class="two">
   <div class="panel">
+    <div class="role" id="role"></div>
     <div class="stephead">
       <label for="pick">Case</label><select id="pick"></select>
       <button id="prev">&larr; Back</button><button id="next">Next &rarr;</button>

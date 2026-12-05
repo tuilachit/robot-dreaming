@@ -111,14 +111,29 @@ def change_words(change):
     return f"{what} everywhere"
 
 
+SHORT = {"max_speed": "speed", "adapt_gain": "gain", "side_speed": "side speed", "turn_speed_cap": "turn cap",
+         "tilt_rate": "tilt rate", "adapt_stance": "stance", "adapt_hip": "hip", "adapt_knee": "knee"}
+
+
+def worse_words(worsened):
+    """A withdraw event's `worsened` in plain words: 'case_001: timeout -> fall'."""
+    if isinstance(worsened, dict):
+        return ", ".join(f"{case}: {how.get('from')} -> {how.get('to')}" if isinstance(how, dict) else str(case)
+                         for case, how in worsened.items())
+    if isinstance(worsened, list):
+        return ", ".join(str(case) for case in worsened)
+    return ""
+
+
 def _short(change):
+    """A change in few enough characters for a graph node: 'gain=1.2 if side speed>0.6'."""
     change = change if isinstance(change, dict) else {}
     sets = change.get("set") if isinstance(change.get("set"), dict) else {}
     when = change.get("when") if isinstance(change.get("when"), dict) else None
-    what = ", ".join(f"{k}={_num(v)}" for k, v in sets.items()) or "no setting"
+    what = ", ".join(f"{SHORT.get(k, k)}={_num(v)}" for k, v in sets.items()) or "no setting"
     if when:
         side = "above" if "above" in when else "below"
-        what += f" if {when.get('signal')}{'>' if side == 'above' else '<'}{_num(when.get(side))}"
+        what += f" if {SHORT.get(when.get('signal'), when.get('signal'))}{'>' if side == 'above' else '<'}{_num(when.get(side))}"
     return what
 
 
@@ -213,10 +228,17 @@ def build(root):
                        text=str(data.get("reason") or ""), detail=dict(data))
         elif kind == "withdraw":
             from_event(event, "withdraw", f"v{data.get('version')} withdrawn", f"back to v{data.get('to_version')}",
-                       "withdrawn", text=str(data.get("why") or data.get("what") or ""), detail=dict(data))
+                       "withdrawn", text=str(data.get("why") or data.get("what") or ""),
+                       detail={**data, "worsened_words": worse_words(data.get("worsened"))})
         else:  # A kind this page does not know (for example "search"): still shown, never fatal.
             from_event(event, "other", str(kind), f"by {event.get('actor') or '?'}", "neutral",
                        text=json.dumps(data)[:400], detail={})
+    for event in events:  # A gate whose accepted change was later withdrawn says so.
+        if event.get("kind") == "withdraw":
+            for ref in event["refs"]:
+                if nodes.get(ref, {}).get("type") == "gate":
+                    nodes[ref]["detail"]["withdrawn_later"] = {"event": event["id"], "version": event["data"].get("version"),
+                                                               "worsened": worse_words(event["data"].get("worsened"))}
     for case_id, case in cases.items():  # A saved case that never failed into the loop is still run by the gate.
         if case_id not in case_node:
             node = add(f"case:{case_id}", "case", case_id, sabotage_short(case.get("sabotage")), "neutral", case=case_id,
@@ -443,6 +465,7 @@ def _stories(events, order, nodes, node_of, cases, run_events):
                 step["worsened"] = data.get("worsened") or []
                 step["broke"] = data.get("broke") or []
                 step["why"] = str(data.get("reason") or "")
+                step["later"] = node.get("detail", {}).get("withdrawn_later")
                 for ref in event["refs"]:
                     proposal = nodes.get(node_of.get(ref))
                     if proposal:
@@ -511,7 +534,7 @@ def _layers(events, kinds, cases, lessons, withdrawn, all_rules, active, active_
         by[lesson.get("by") or "?"] = by.get(lesson.get("by") or "?", 0) + 1
     settings = active.get("settings") if isinstance(active.get("settings"), dict) else {}
     return [
-        {"key": "working", "name": "Working memory", "article": None,
+        {"key": "working", "name": "Working memory",
          "what": "What the robot senses about itself while it walks, and the reflex that is firing right now.",
          "where": ["inside the simulator run only; nothing is kept after the run except its log"],
          "pace": "changes many times a second, gone when the run ends",
@@ -519,7 +542,7 @@ def _layers(events, kinds, cases, lessons, withdrawn, all_rules, active, active_
                    f"{len(reflexes)} reflex rule(s) watching them",
                    f"a reflex fired in {fired} of {len(run_events)} recorded runs"],
          "signals": dict(SENSED_HELP)},
-        {"key": "episodic", "name": "Episodic memory", "article": "transcripts",
+        {"key": "episodic", "name": "Episodic memory",
          "what": "The record of what happened: every run, every failure, every decision, in order. Never edited.",
          "where": ["memory/journal.jsonl", "cases/*.json"],
          "pace": "one new line per event",
@@ -527,13 +550,13 @@ def _layers(events, kinds, cases, lessons, withdrawn, all_rules, active, active_
                    f"{len(cases)} saved case(s), {failures} failure(s) that entered the loop",
                    (f"{stamps[0][:10]}, {stamps[0][11:16]} to {stamps[-1][11:16]} UTC" if stamps[0][:10] == stamps[-1][:10]
                     else f"from {stamps[0]} to {stamps[-1]}") if stamps else "the journal is empty"]},
-        {"key": "semantic", "name": "Semantic memory", "article": "memory notes",
+        {"key": "semantic", "name": "Semantic memory",
          "what": "Lessons: what was learned from one failure, why, who proposed it and what the gate measured.",
          "where": ["memory/lessons.json"],
          "pace": "one new lesson each time the gate accepts a fix",
          "lines": [f"{len(lessons)} lesson(s), {len([x for x in lessons if x['id'] in withdrawn])} withdrawn",
                    "proposed by: " + (", ".join(f"{name} ({count})" for name, count in by.items()) or "nobody yet")]},
-        {"key": "procedural", "name": "Procedural memory", "article": "memory representations, injected context",
+        {"key": "procedural", "name": "Procedural memory",
          "what": "The settings and rules the robot actually runs with. Loaded at the start of every run.",
          "where": ["memory/rules.json", "memory/active.json"],
          "pace": "a new version only when the gate accepts a change",

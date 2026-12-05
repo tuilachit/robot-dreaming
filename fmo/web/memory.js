@@ -25,7 +25,7 @@
   function layers() {
     var html = "";
     data.layers.forEach(function (layer, i) {
-      html += '<div class="panel layer"><div class="tag">' + (layer.article ? "in the article's terms: " + esc(layer.article) : "lives only during a run") +
+      html += '<div class="panel layer"><div class="tag">' + (i + 1) + (i === 0 ? " · fastest" : i === data.layers.length - 1 ? " · slowest" : "") +
         "</div><h3>" + esc(layer.name) + '</h3><div class="what">' + esc(layer.what) + '</div><div class="meta">Lives in: ' +
         layer.where.map(function (w) { return /\//.test(w) ? "<code>" + esc(w) + "</code>" : esc(w); }).join(", ") +
         '</div><div class="meta">Changes: ' + esc(layer.pace) + "</div><ul>" +
@@ -53,7 +53,7 @@
     var svg = $("graph"), g = data.graph;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     var W = Math.max(svg.parentNode.clientWidth - 28, 860), cols = g.columns.length;
-    var colW = W / cols, w = Math.min(170, colW - 10), h = 44, pitch = 58, top = 40;
+    var colW = W / cols, w = Math.min(200, colW - 36), h = 48, pitch = 58, top = 40;
     var byCol = {};
     g.nodes.forEach(function (n) { (byCol[n.col] = byCol[n.col] || []).push(n); });
     var rows = Math.max.apply(null, Object.keys(byCol).map(function (c) { return byCol[c].length; }).concat([1]));
@@ -92,13 +92,17 @@
       el("title", {}, path).textContent = e.kind;
       edgeEls.push({ e: e, path: path, faint: faint });
     });
-    var chars = Math.floor((w - 12) / 6.9);
+    var chars = Math.floor((w - 16) / 8.3), subChars = Math.floor((w - 16) / 6.5);
+    function fit(node, text, n) {  // A text a little too long is squeezed to fit; a much longer one is cut.
+      if (text.length > n && text.length <= n * 1.3) { node.setAttribute("textLength", w - 16); node.setAttribute("lengthAdjust", "spacingAndGlyphs"); }
+      node.textContent = cut(text, Math.floor(n * 1.3));
+    }
     g.nodes.forEach(function (n) {
       var p = pos[n.id];
       var group = el("g", { "class": "node " + n.status, transform: "translate(" + p.x + "," + p.y + ")" }, nodeLayer);
       el("rect", { width: w, height: h, rx: 7 }, group);
-      el("text", { x: 8, y: 18, "font-weight": 700 }, group).textContent = cut(n.label, chars);
-      el("text", { x: 8, y: 35, "class": "sub" }, group).textContent = cut(n.sub || (n.events[0] || ""), chars + 2);
+      fit(el("text", { x: 8, y: 20, "font-weight": 700 }, group), String(n.label || ""), chars);
+      fit(el("text", { x: 8, y: 38, "class": "sub" }, group), String(n.sub || n.events[0] || ""), subChars);
       el("title", {}, group).textContent = n.label + " — " + (n.sub || "") + (n.events.length ? " (" + n.events.join(", ") + ")" : "");
       group.addEventListener("mouseenter", function () { focus(n.id, false); });
       group.addEventListener("mouseleave", function () { focus(pinned, false); });
@@ -129,7 +133,7 @@
       nodeEl[key].classList.toggle("sel", key === id);
     });
     edgeEls.forEach(function (item) {
-      var e = item.e, on = !!seen && seen[e.from] && seen[e.to] && e.kind !== "restored";
+      var e = item.e, on = !!(seen && seen[e.from] && seen[e.to] && e.kind !== "restored");
       if (item.faint) {
         var touch = e.from === id || e.to === id;
         item.path.classList.toggle("show", touch);
@@ -158,11 +162,13 @@
     if (n.version !== null && n.version !== undefined && n.type !== "version") html += '<div class="kv">Happened under memory: <b>v' + esc(n.version) + "</b></div>";
     if (d.change) html += '<div class="kv">Change: <b>' + esc(d.change) + "</b></div>";
     if (d.changes && d.changes.length) html += '<div class="kv">Changes: <b>' + esc(d.changes.join("; ")) + "</b></div>";
-    if (n.text) html += "<blockquote>" + (n.type === "proposal" || n.type === "lesson" ? "Reason given: " : "") + esc(n.text) + "</blockquote>";
+    if (n.text && n.type !== "rule" && n.type !== "version") html += "<blockquote>" + (n.type === "proposal" || n.type === "lesson" ? "Reason given: " : "") + esc(n.text) + "</blockquote>";
     if (n.type === "gate") {
       html += '<div class="kv">Each saved case, rerun with the candidate memory:</div>' + results(d.results);
       html += '<div class="kv">Cases that had passed and now fail: <b>' + esc((d.broke || []).join(", ") || "none") + "</b></div>";
-      html += '<div class="kv">Failing cases made worse: <b>' + esc((d.worsened || []).join(", ") || "none recorded") + "</b></div>";
+      html += '<div class="kv">Failing cases made worse: <b>' + esc((d.worsened || []).join(", ") || "none recorded by this gate") + "</b></div>";
+      if (d.withdrawn_later) html += "<blockquote>Withdrawn later (" + esc(d.withdrawn_later.event) + "): a review found this change made a failing case worse" +
+        (d.withdrawn_later.worsened ? ": " + esc(d.withdrawn_later.worsened) : "") + ".</blockquote>";
     }
     if (d.verified) html += '<div class="kv">Gate evidence kept on the lesson: <b>' + esc(d.verified.passed) + " of " + esc(d.verified.total) +
       " cases passed, target case " + esc(d.verified.target_result || "?") + "</b></div>";
@@ -172,7 +178,7 @@
     if (n.type === "dream") ["axis", "signal", "quiet_peaks", "hazard_peaks", "gap", "uncovered", "harmless"].forEach(function (k) {
       if (d[k] !== undefined && d[k] !== null) html += '<div class="kv">' + esc(k.replace("_", " ")) + ": <b>" + esc(JSON.stringify(d[k])) + "</b></div>";
     });
-    if (n.type === "withdraw" && d.worsened) html += '<div class="kv">Made worse: <b>' + esc(JSON.stringify(d.worsened)) + "</b></div>";
+    if (n.type === "withdraw" && d.worsened_words) html += '<div class="kv">Made worse: <b>' + esc(d.worsened_words) + "</b></div>";
     if (d.backfilled) html += '<div class="kv">Backfilled: this event was written into the journal after the fact, from the saved lesson and scoreboard.</div>';
     if (n.refs.length) html += '<div class="kv">Came from (refs): <b>' + esc(n.refs.join(", ")) + "</b></div>";
     if (n.runs.length) html += '<div class="kv">' + n.runs.length + ' simulator run(s):</div><div class="runs mono">' + n.runs.map(function (r) {
@@ -182,9 +188,9 @@
   }
 
   // ---- one failure's story ----
-  function pickStory(caseId) {
+  function pickStory(caseId, at) {
     story = data.stories.filter(function (s) { return s.case === caseId; })[0] || data.stories[0] || null;
-    stepAt = 0;
+    stepAt = story ? Math.max(0, Math.min(story.steps.length - 1, at || 0)) : 0;
     drawStep();
   }
   function drawStep() {
@@ -193,7 +199,7 @@
       return '<span class="dot' + (i === stepAt ? " on" : "") + '" data-i="' + i + '">' + (i + 1) + ". " + esc(s.kind) + "</span>";
     }).join("");
     var s = story.steps[stepAt];
-    var html = '<div class="when">Step ' + (stepAt + 1) + " of " + story.steps.length + " · " + esc(story.case) + " (" + esc(story.what) + ") · " +
+    var html = '<div class="when">Step ' + (stepAt + 1) + " of " + story.steps.length + " · " + esc(story.case) + ": " + esc(story.what) + " · " +
       esc(when(s.at)) + ' · <span class="mono">' + esc(s.event) + "</span> · by " + esc(s.actor) + "</div><h3>" + esc(s.title) + " " + pill(s.kind === "publish" ? "" : s.status) + "</h3>";
     html += '<div class="text">' + esc(s.text) + "</div>";
     if (s.kind === "proposal") {
@@ -215,7 +221,9 @@
       html += results(s.results);
       if (s.why) html += "<blockquote>" + esc(s.why) + "</blockquote>";
       html += '<div class="kv">Rule of the gate today (the worse-outcome check was added after memory v3 was withdrawn): the target case must pass, nothing that passed may now fail, and nothing that was failing may get worse. ' +
-        "Made worse here: <b>" + esc((s.worsened || []).join(", ") || "none recorded") + "</b>. " + esc(s.runs) + " simulator runs back this verdict.</div>";
+        "Made worse here: <b>" + esc((s.worsened || []).join(", ") || "none recorded by this gate") + "</b>. " + esc(s.runs) + " simulator runs back this verdict.</div>";
+      if (s.later) html += '<div class="honest">This verdict did not hold. A later review (' + esc(s.later.event) + ") found the change made a failing case worse" +
+        (s.later.worsened ? " (" + esc(s.later.worsened) + ")" : "") + ", so memory v" + esc(s.later.version) + " was withdrawn and the gate now checks for that.</div>";
     } else if (s.why) {
       html += "<blockquote>" + esc(s.why) + "</blockquote>";
     }
@@ -246,9 +254,17 @@
     $("pick").innerHTML = data.stories.map(function (s) { return '<option value="' + esc(s.case) + '">' + esc(s.case) + ": " + esc(s.what) + "</option>"; }).join("");
     if (data.default_case) $("pick").value = data.default_case;
     $("notes").innerHTML = (data.notes.length ? data.notes : ["Nothing found."]).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("");
+    $("role").innerHTML = "<b>Who decides.</b> A proposer (the language model" + (data.model.default_id ? ", " + esc(data.model.default_id) + " unless overridden" : "") +
+      ", or a search over settings) only suggests a change and gives its reason. It cannot change memory. " +
+      "The verify gate reruns every saved case in the simulator and decides: accepted changes are published, rejected ones are kept in the journal as things already tried.";
     var first = data.in_force.rules[0];
-    pickStory(data.default_case);
-    pinned = first && nodeEl[first.node] ? first.node : pinned;
+    // A link such as /memory#case=case_001&step=3 opens that case at that step (steps count from 1).
+    var want = {};
+    location.hash.replace(/^#/, "").split("&").forEach(function (part) { var kv = part.split("="); if (kv[1]) want[kv[0]] = decodeURIComponent(kv[1]); });
+    var asked = want.case && data.stories.some(function (s) { return s.case === want.case; });
+    if (asked) $("pick").value = want.case;
+    pickStory(asked ? want.case : data.default_case, asked || want.step ? (parseInt(want.step, 10) || 1) - 1 : 0);
+    pinned = !asked && !want.step && first && nodeEl[first.node] ? first.node : pinned;
     if (pinned) focus(pinned, true); else $("detail").innerHTML = '<div class="kv">Hover or click a node to see what it is and where it came from.</div>';
   }
   $("pick").addEventListener("change", function () { pickStory(this.value); });

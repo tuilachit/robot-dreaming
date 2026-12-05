@@ -108,7 +108,8 @@ def test_withdrawal(tmp_path):
                case="case_001", version=1, refs=["E000009"]),
         _event(11, "publish", "loop", {"version": 2, "lesson": "L003", "change": {"set": {"max_speed": 1.3}, "when": None}},
                case="case_001", version=2, refs=["E000009", "E000010"]),
-        _event(12, "withdraw", "review", {"version": 2, "to_version": 1, "lesson": "L003", "why": "It made case_002 worse."},
+        _event(12, "withdraw", "review", {"version": 2, "to_version": 1, "lesson": "L003", "why": "It made case_002 worse.",
+                                       "worsened": {"case_002": {"from": "timeout", "to": "fall"}}},
                version=1, refs=["E000009", "E000010", "E000011"], runs=["f" * 32]),
     ]
     lessons = [LESSON, {"id": "L003", "set": {"max_speed": 1.3}, "by": "openai", "source_case": "case_001", "status": "withdrawn"}]
@@ -117,6 +118,9 @@ def test_withdrawal(tmp_path):
     assert nodes["E000012"]["type"] == "withdraw" and nodes["E000012"]["text"] == "It made case_002 worse."
     assert nodes["version:2"]["status"] == "withdrawn" and nodes["lesson:L003"]["status"] == "withdrawn"
     assert nodes["E000009"]["status"] == "withdrawn"
+    assert nodes["E000010"]["detail"]["withdrawn_later"] == {"event": "E000012", "version": 2, "worsened": "case_002: timeout -> fall"}
+    assert nodes["E000012"]["detail"]["worsened_words"] == "case_002: timeout -> fall"
+    assert out["stories"][0]["steps"][-3]["later"]["event"] == "E000012"
     assert nodes["version:1"]["status"] == "in_force"
     assert {("version:2", "E000012"), ("E000012", "version:1"), ("lesson:L003", "version:2")} <= _edges(out)
     assert out["graph"]["columns"][-1] == "Withdrawal"
